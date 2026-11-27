@@ -731,26 +731,29 @@ export function AllChoices() {
         >
           <Requirement icon={EyeIcon}>The poll shows who voted.</Requirement>
           <Text>
-            Sometimes the voters themselves need splitting up: into discussion tables, study groups
-            or teams. <strong>Group formation</strong> splits the voters into groups of even size,
-            putting together voters who voted alike, or, if you ask for the opposite, voters who
-            voted differently:
+            Sometimes voters should be split into groups: different tables for a wedding or
+            discussion groups for a class. <strong>Group formation</strong> splits the voters into
+            evenly sized groups.
           </Text>
           <List type="ordered" spacing={4} withPadding>
             <List.Item>
-              How far apart two voters are is the difference between the stars they gave each
-              option, squared, added up over every option.
+              We start with an objective of either maximizing or minimizing similarity within each
+              group.
             </List.Item>
             <List.Item>
-              The groups are chosen so that these distances between voters in the same group, added
-              up, are as small as possible (<strong>Maximize group similarity</strong>) or as large
-              as possible (<strong>Minimize group similarity</strong>).
+              The distance between two voters for one option is the difference between the stars
+              they gave that option, squared. The total distance between the two voters is the sum
+              of their distances for every option.
+            </List.Item>
+            <List.Item>
+              The groups are chosen so that the sum of all distances between grouped voters across
+              all groups is as small as possible (<strong>Maximize group similarity</strong>) or as
+              large as possible (<strong>Minimize group similarity</strong>).
             </List.Item>
           </List>
           <Text>
-            Say our six friends are splitting into two tables of three for a long dinner and want to
-            sit with people who like the same food. Here are their ballots again, with the table
-            each friend sits at:
+            Say our six friends are splitting into two groups of three for a long dinner. Here are
+            their ballots again, with the table each friend sits at:
           </Text>
           <EmojiTable
             caption="How many stars each friend gave each restaurant, and the table each friend sits at, grouped alike"
@@ -758,24 +761,9 @@ export function AllChoices() {
             rowLabel="Restaurant"
           />
           <Text>
-            The three pizza lovers sit together, and so do the three who like sushi. If they would
-            rather mix, minimizing similarity seats {groupNames(mixed)} instead:
-          </Text>
-          <EmojiTable
-            caption="How many stars each friend gave each restaurant, and the table each friend sits at, grouped mixed"
-            rows={groupRows(DINNER, mixed)}
-            rowLabel="Restaurant"
-          />
-          <Text>
-            Groups are as even as they can be: seven voters in two groups makes a group of four and
-            a group of three. Asking for more groups than there are voters leaves some empty.
-          </Text>
-          <Text>
-            The groups only say who voted more alike than whom, never how anybody voted, so the
-            number of groups and the similarity can be changed after the poll closes, on any poll
-            that shows who voted. Where the poll also publishes its ballots, each group can{' '}
-            <strong>Make choice</strong>: any of the other choices counted over its own members'
-            ballots, such as the best restaurant for each table.
+            The app allows each group to make its own choice using that group's ballots. In this
+            example, each group could pick its own dinner option. Of course, the first group would
+            pick pizza and the second group would pick sushi.
           </Text>
           <GroupsFormula />
         </Choice>
@@ -1665,14 +1653,13 @@ function GroupsFormula() {
       <Text size="sm">
         Keeping groups alike this way is{' '}
         <Ext href="https://en.wikipedia.org/wiki/K-means_clustering">k-means clustering</Ext> with
-        groups of equal size, and finding the very best groups is computationally difficult once
-        there are more than a few voters.
+        groups of equal size. Finding the very best groups is computationally difficult once there
+        are more than a few voters.
       </Text>
       <Text size="sm">
         The app starts from several different groupings and improves each by swapping voters between
-        groups, or moving one from a larger group to a smaller one, for as long as that helps. It
-        keeps the best grouping it finds. The groups will be very good, but they may not be the best
-        possible. Every step is fixed by the ballots, so everyone sees the same groups.
+        groups to try to improve the groupings. It keeps the best grouping it finds. The groups will
+        be very good, but they may not be the best possible.
       </Text>
     </Folded>
   )

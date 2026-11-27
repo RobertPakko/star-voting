@@ -134,7 +134,7 @@ export function GroupFormationBody({
           data={CHOICE_NUMBERS.map((n) => String(n))}
         />
         <Select
-          label="Group similarity"
+          label="Objective"
           allowDeselect={false}
           w={260}
           maw="100%"

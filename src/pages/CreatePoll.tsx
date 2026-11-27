@@ -936,7 +936,7 @@ export function CreatePoll() {
           // Which way the groups are formed: a kind of its own when sent
           // (`sentKind`), a second answer to the one choice here.
           <Select
-            label="Group similarity"
+            label="Objective"
             allowDeselect={false}
             value={question.similar ? 'alike' : 'mixed'}
             onChange={(v) => v && patchQuestion(questionIndex, { similar: v === 'alike' })}
