@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatWeight, sheetWeights } from './ballotWeight'
+import { formatWeight, sheetWeightLabels, sheetWeights } from './ballotWeight'
 import type { BallotSheet } from './types'
 
 const sheet = (given: (number | undefined)[]): BallotSheet => ({
@@ -31,5 +31,23 @@ describe('ballot weights', () => {
 
   it('and to two places where they are not', () => {
     expect(formatWeight(1.923077, 0)).toBe('0.72')
+  })
+})
+
+describe("weighted voters' weights", () => {
+  const weighted = (weights: number[]): BallotSheet => ({
+    voters_named: true,
+    options: [],
+    ballots: weights.map((weight, i) => ({ voter: `v${i}`, scores: {}, weight })),
+  })
+
+  it('are as the creator wrote them, nothing scaled', () => {
+    expect(sheetWeights(weighted([2, 1, 3]))).toEqual([2, 1, 3])
+    expect(sheetWeightLabels(weighted([2.5, 1]))).toEqual(['2.5', '1'])
+  })
+
+  it('and a sequential sheet is still labelled by its fractions', () => {
+    expect(sheetWeightLabels(sheet([5, 0]))).toEqual(['1/2', '1'])
+    expect(sheetWeightLabels(sheet([undefined]))).toBeNull()
   })
 })

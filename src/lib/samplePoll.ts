@@ -24,9 +24,10 @@ import type {
  * still taking votes, and one that nine people finished. The first question
  * is a list, the second an option assignment (a snack each) and the third a
  * calendar asking for the consensus time, so the sample shows both ballots
- * this app has. The finished copy also carries the two variant examples,
- * recorded as the *More results* menu makes them: the film weighed as a
- * sequential poll, and the snacks bought out of a budget. Both are answered out of
+ * this app has. The finished copy also carries the variant examples: the
+ * film weighed as a sequential poll and the snacks bought out of a budget,
+ * each recorded as the *More results* menu makes them, and the film counted
+ * at weights given to its voters. All are answered out of
  * `samplePollData.ts`, which `scripts/sample-poll.sh` records by building the
  * poll in a throwaway database and asking the real RPCs about it.
  *
@@ -86,6 +87,18 @@ interface SampleQuestion {
     scores: OptionScore[]
     ballots: BallotSheet
   }
+  /**
+   * The *Weighted voters* example: everything the results page reads,
+   * recorded with every ballot at a weight given to its voter.
+   */
+  weighted?: {
+    results: PollResults
+    ranking: RankingEntry[]
+    multiple_winners: RankingEntry[]
+    fractional_winners: FractionalShare[]
+    scores: OptionScore[]
+    ballots: BallotSheet
+  }
 }
 
 export type SamplePayloads = Record<string, SampleQuestion>
@@ -101,6 +114,8 @@ export const SAMPLE_RESULT_TIME_ID = 'sample-result-when'
 export const SAMPLE_SEQUENTIAL_ID = 'sample-result-movie-as-sequential'
 /** The snacks bought out of a budget: the *Budget variant* example. */
 export const SAMPLE_BUDGET_ID = 'sample-result-snacks-as-budget'
+/** The film question at weights given to its voters: the *Weighted voters* example. */
+export const SAMPLE_WEIGHTED_ID = 'sample-result-movie-as-weighted'
 
 /**
  * Where the links to the sample's old sequel ("Movie night 2") go now that
@@ -320,6 +335,7 @@ function answer(payloads: SamplePayloads, fn: OpenPollFn, args: OpenPollArgs): R
 function recast(payloads: SamplePayloads, pollId: string): SampleQuestion | undefined {
   if (pollId === SAMPLE_SEQUENTIAL_ID) return weighed(payloads)
   if (pollId === SAMPLE_BUDGET_ID) return budgetted(payloads)
+  if (pollId === SAMPLE_WEIGHTED_ID) return weightedVoters(payloads)
   const kind = SAMPLE_AS_KINDS.find((k) => sampleResultAs(k) === pollId)
   if (!kind) return undefined
   const from = SAMPLE_AS_BASE[kind]
@@ -380,6 +396,24 @@ function weighed(payloads: SamplePayloads): SampleQuestion | undefined {
     consensus: undefined,
     consensus_winners: undefined,
     sequential: undefined,
+    weighted: undefined,
+  }
+}
+
+/** The film question with every read answered as recorded at its voters' weights. */
+function weightedVoters(payloads: SamplePayloads): SampleQuestion | undefined {
+  const base = payloads[SAMPLE_RESULT_ID]
+  const weights = base?.weighted
+  if (!base || !weights) return undefined
+  return {
+    ...renamed(base, SAMPLE_RESULT_ID, SAMPLE_WEIGHTED_ID),
+    ...weights,
+    // Nothing else was recorded weighted, so nothing else is offered on it.
+    consensus: undefined,
+    consensus_winners: undefined,
+    groups: undefined,
+    sequential: undefined,
+    weighted: undefined,
   }
 }
 

@@ -4,7 +4,7 @@ import { DownloadSimpleIcon } from '@phosphor-icons/react'
 import { supabase } from '../lib/supabase'
 import { openPollRpc, type RpcAnswer } from '../lib/samplePoll'
 import { ballotsCsv, ballotsFileName, downloadCsv } from '../lib/ballotCsv'
-import { formatWeight, lowestGiven, sheetWeights } from '../lib/ballotWeight'
+import { sheetWeightLabels } from '../lib/ballotWeight'
 import { Reveal } from './Reveal'
 import { BallotsSkeleton, ReadCalendarSkeleton } from './Skeletons'
 import { ScheduleBallots } from './deferred'
@@ -127,11 +127,11 @@ export function Ballots({
   // a score would have to predate the "score every option" rule, but reading
   // it as 0 keeps the columns adding up to what the tally says.
   const scoreOn = (scores: Record<string, number>, optionId: string) => scores[optionId] ?? 0
-  // On a sequential poll each ballot counts at its weight, which is drawn
-  // beside its name. There is no totals row: where a choice counts totals the
-  // result already shows them, and where it does not they are a distraction.
-  const weights = sheetWeights(shown)
-  const low = weights ? lowestGiven(shown) : 0
+  // On a sequential poll, or one with weighted voters, each ballot counts at
+  // its weight, which is drawn beside its name. There is no totals row: where
+  // a choice counts totals the result already shows them, and where it does
+  // not they are a distraction.
+  const weights = sheetWeightLabels(shown)
 
   // Faded in over the shape that was standing in for it; see Reveal.
   return (
@@ -213,9 +213,7 @@ export function Ballots({
                           </Text>
                         )}
                       </Table.Td>
-                      {weights && (
-                        <Table.Td ta="right">{formatWeight(ballot.given ?? 0, low)}</Table.Td>
-                      )}
+                      {weights && <Table.Td ta="right">{weights[i]}</Table.Td>}
                       {shown.options.map((o) => (
                         <Table.Td key={o.id} ta="right">
                           {scoreOn(ballot.scores, o.id)}

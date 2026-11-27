@@ -26,8 +26,8 @@ src/pages/       route components (Home, SignIn, PollList, CreatePoll, PollPage 
 src/components/  poll UI pieces: the ballots (BallotFrame, BallotCard, TimeBallotCard), the calendar
                  the painting screens share (PaintCalendar, ScheduleFields, PaintTimes, HoursFields),
                  results and ballots (Results, Ballots, YourBallot, ScheduleBallots, MoreResults — FullRanking, MultipleWinners, FractionalWinners, Consensus, ConsensusWinners, OptionAssignment, GroupFormation, BudgetVariant, SequentialVariant — ChosenResult, ChoiceCount, AllScores, CoinFlip),
-                 the collecting stage (CollectOptions, TimeList), a sequential question's earlier
-                 voters on the create form (CarriedVoters), the poll heading and its tags,
+                 the collecting stage (CollectOptions, TimeList), the voters a sequential or
+                 weighted question lists on the create form (CarriedVoters), the poll heading and its tags,
                  notifications (NotificationSwitches, PushSwitch, Banners), motion helpers (Reveal,
                  SmoothHeight, PollCards), the ways back (BackToHome, BackToList), the home page's
                  ballot loop (StarLoop), ErrorBoundary, Announcer, and the intro film under intro/
@@ -4059,14 +4059,17 @@ stylesheet is imported in `Results.tsx`, so ballots never fetch it.
 
 A question asks for one result (its *Choice*, the `kind`) and may take **one
 variant at most** on top: a **time poll** (a calendar ballot), a **sequential
-poll** (ballots weighed by what their voters won before) or a **budget poll**
+poll** (ballots weighed by what their voters won before), **weighted voters**
+(ballots weighed by what the creator gave each voter) or a **budget poll**
 (options with costs, winners bought out of a budget). The create form draws a
 *Variant* select beside *Choice type* listing only the variants that choice
 can take (`variantAllowed` in [`lib/choices.ts`](src/lib/choices.ts)), and
 `/variants` explains them.
 
-- **Each is stored where it already was.** A time poll is a `schedule` and a
-  sequential poll its `carried_weights`. A budget changes the count, so each
+- **Each is stored where it already was.** A time poll is a `schedule`, and
+  a sequential poll and weighted voters are both `carried_weights`, each row
+  holding one number: `given` for a sequence, `weight` for weighted
+  voters. A budget changes the count, so each
   choice that takes one is a kind of its own: multiple winners with a budget
   is `ranking_budget`, proportional winners with a budget `budget`,
   fractional winners with a budget `fractional_budget` (`budgetKindOf`,
@@ -4074,7 +4077,8 @@ can take (`variantAllowed` in [`lib/choices.ts`](src/lib/choices.ts)), and
   where the number of winners would.
 - **Which choices take which.** A calendar: every one. A sequence: what STAR
   decides (best option, multiple winners, proportional winners;
-  `SEQUENTIAL_KINDS`). A budget: multiple, proportional and fractional
+  `SEQUENTIAL_KINDS`). Weighted voters: those and fractional winners
+  (`WEIGHTED_KINDS`). A budget: multiple, proportional and fractional
   winners.
 - **Not combined**, so no pairing needs a meaning of its own: the database
   refuses a schedule on a budget kind (`validate_calendar_kind`,
@@ -4163,6 +4167,49 @@ button opens a modal saying why, and the creator can still type the voters
 in. Everything it fills in stays editable: it does nothing the creator could
 not.
 
+### Weighted voters
+
+A question with weighted voters counts every ballot at a weight its creator
+gave the voter: a household voting as one, units in a building, shares in a
+co-op. `/variants` explains it; `66_weighted_voters` holds the rules below.
+
+- **The sequence's machinery, with a fixed number.** The creator's list is
+  `carried_weights` rows holding a `weight` (never a `given`), sent as
+  `carried` with `{ voter, weight }` items on the create form's *Weighted
+  voters* variant. A ballot claims its row by address or name
+  (`claim_voter_weight`) and keeps the weight on `ballots.weight`.
+  `poll_ballot_weights` multiplies the two kinds of weight, so every count
+  that reads it (the head round, the kept winner, multiple winners, *All
+  scores*) needed nothing else.
+- **Only listed voters vote.** No newcomer's weight: a ballot whose voter has
+  no row is refused, and one naming a row already claimed is told that name
+  has voted. On an invite poll every invitee must have a weight at creation,
+  and `invite_voter` takes one for anybody added later; `uninvite_voter`
+  takes the row with them. On an open poll a stolen name is caught by the
+  voter it belongs to, who finds it taken.
+- **Voters and ballots are always shown.** Unlike a sequence, *neither* is
+  not on offer: a creator choosing weights freely (1, 10, 100) could read
+  private ballots off the totals, and on a poll hiding its voters the refusal
+  "has already voted" would itself be a roster. The create form holds both
+  switches on, saying why (`WEIGHTS_SHOWN`).
+- **Weights are shown as written**, nothing scaled (`sheetWeightLabels`), so
+  a total reads in the creator's units. Above 0, at most `WEIGHT_MAX`, to
+  two places (`validate_voter_weight`).
+- **Proportional winners starts each ballot at its weight** and charges on
+  top: weight × 5 ÷ (5 + SUM). **Fractional winners folds its patterns by
+  weight** rather than by head, which is Nash welfare with each voter's
+  satisfaction raised to their weight: a weight of 3 is three voters' share.
+  A sequence's weights are not split, so the tally says which kind it carries
+  (`voter_weights`), and *More results* offers fractional winners only on
+  this kind.
+- **A weight follows an open ballot's name**, as N does, except that a name
+  off the list or already claimed refuses the whole revision.
+- **The creator alone reads the weights back** (`get_poll_voter_weights`),
+  for *Duplicate*, which copies them, and for the invite list, which shows
+  each beside its invitee; a sequel keeps a weighted question weighted.
+- **Not with the *Sequential* or *Budget variant*** after the fact: one
+  variant per question.
+
 ### Tie-breaks
 
 Documented for readers at the foot of [`/star`](src/pages/Learn.tsx) and implemented in
@@ -4238,9 +4285,9 @@ the poll **through the app's own functions** (`create_poll_group`,
 `open_poll_consensus_winners`, `open_poll_scores` and `open_poll_ballots`
 answer, and `open_poll_assignment` of the assignment question.
 
-**The finished copy also carries the two variant examples**, recorded as the
-*More results* menu makes them and served under ids of their own
-(`weighed` and `budgetted` in `samplePoll.ts`):
+**The finished copy also carries the three variant examples**, served under
+ids of their own (`weighed`, `weightedVoters` and `budgetted` in
+`samplePoll.ts`):
 
 - `/#/sample-result-movie-as-sequential`: the film question weighed as a
   sequential poll, with the stars each voter gave last month's winners
@@ -4249,12 +4296,17 @@ answer, and `open_poll_assignment` of the assignment question.
   `app.sequential_given` as `poll_sequential` does), so the whole page,
   sheet included, is the weighted count: Paddington 2 wins where the plain
   count elects Knives Out.
+- `/#/sample-result-movie-as-weighted`: the film question with Diego voting
+  for himself and two kids (3) and Hugo for himself and a partner (2)
+  (`example_weights`). A question takes its weights at creation, so the
+  generator writes them straight onto the throwaway database's rows, records
+  every read, and puts them back. Paddington 2 wins the runoff 6 to 5.
 - `/#/sample-result-snacks-as-budget`: the snack question as a budget poll,
   its prices and budget written in the generator (`cost`, `budget`) and
   counted with `open_poll_budget` as proportional winners, the page opening
   on that count.
 
-`/variants` links both, and the calendar question. The old sequel's ids
+`/variants` links all three, and the calendar question. The old sequel's ids
 (`sample-sequel-*`) redirect to them (`SAMPLE_ALIASES`). **No sample id may
 be twenty-two characters long**: that is a short poll id's length, and the app
 would send it to the database (`pollId.test.ts` checks every recorded id).

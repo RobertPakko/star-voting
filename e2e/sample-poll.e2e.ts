@@ -347,6 +347,24 @@ test('the sequential example counts each ballot at its weight, and says so on th
   await expectAccessible(page, 'a sequential count and its weighted sheet')
 })
 
+test('the weighted example counts each family at its size, and shows the weights', async ({
+  page,
+}) => {
+  await page.goto('#/variants?section=weighted-voters')
+  await page.getByRole('link', { name: 'See an example' }).click()
+  await expect(page).toHaveURL(/#\/sample-result-movie-as-weighted$/)
+  // Counted plainly, Knives Out wins; with Diego voting for his two kids as
+  // well and Hugo for his partner, Paddington 2 takes the runoff.
+  await expect(page.getByText('Best option: Paddington 2')).toBeVisible()
+  const sheet = page.getByRole('region', { name: 'Ballots' })
+  await expect(sheet.getByRole('columnheader', { name: 'Weight', exact: true })).toBeVisible()
+  // Weights read as they were given, nothing scaled.
+  await expect(sheet.getByRole('row', { name: /^Diego 3 / })).toBeVisible()
+  await expect(sheet.getByRole('row', { name: /^Hugo 2 / })).toBeVisible()
+  await expect(sheet.getByRole('row', { name: /^Ana 1 / })).toBeVisible()
+  await expectAccessible(page, 'a weighted count and its sheet')
+})
+
 test('the budget example shares the money out', async ({ page }) => {
   await page.goto('#/variants?section=budget-polls')
   await page.getByRole('link', { name: 'See an example' }).click()

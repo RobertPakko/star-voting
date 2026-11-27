@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Badge,
   Button,
   Card,
   CloseButton,
   Group,
+  NumberInput,
   Stack,
   Text,
   TextInput,
@@ -16,7 +17,8 @@ import { supabase } from '../lib/supabase'
 import { badgeColor, outlineInk } from '../lib/badgeColors'
 import { useArrivals } from '../lib/useArrivals'
 import arrival from './badgeArrival.module.css'
-import { VOTER_NAME_MAX } from '../lib/limits'
+import { VOTER_NAME_MAX, WEIGHT_MAX } from '../lib/limits'
+import { weightError } from '../lib/pollForm'
 import type { Invitee, PollStatus } from '../lib/types'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -80,6 +82,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  *
  * The add/remove controls are creator-only: they write, then ask the page to
  * re-read, which is what brings the list back changed.
+ *
+ * **On a poll that weighs its voters the creator sees each weight**, beside
+ * the name, and gives anybody added later one: only listed voters vote, so
+ * an invitee without a weight could never vote at all. The weights are the
+ * creator's own (`get_poll_voter_weights`), read here rather than carried by
+ * `poll_page`, since nobody else is sent them before the ballots are out.
  */
 export function Respondents({
   pollId,
@@ -107,6 +115,25 @@ export function Respondents({
   // rather than about the field, and stays where it was.
   const [emailError, setEmailError] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
+  const [newWeight, setNewWeight] = useState<number | string>('')
+  const [weightProblem, setWeightProblem] = useState<string | null>(null)
+  // The creator's weights by address, or null on a poll that weighs nobody.
+  const [weights, setWeights] = useState<Map<string, number> | null>(null)
+  // Read again when somebody joins or leaves the list.
+  const inviteeKey = invitees.map((i) => i.email ?? i.id).join(' ')
+  useEffect(() => {
+    if (!isCreator) return
+    let cancelled = false
+    supabase.rpc('get_poll_voter_weights', { p_poll_id: pollId }).then(({ data }) => {
+      if (cancelled || !Array.isArray(data)) return
+      const rows = data as { voter: string; weight: number }[]
+      setWeights(rows.length ? new Map(rows.map((r) => [r.voter.toLowerCase(), r.weight])) : null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isCreator, pollId, inviteeKey])
+  const weighted = weights !== null
   // Names are all or none, so one name says the poll is the named kind.
   const named = invitees.some((i) => i.name !== null)
   // Alphabetical by what is shown, whichever the poll shows; the database
@@ -145,6 +172,11 @@ export function Respondents({
       setNameError('Somebody in this poll already has that name.')
       return
     }
+    const badWeight = weighted ? weightError(newWeight) : null
+    if (badWeight) {
+      setWeightProblem(badWeight)
+      return
+    }
 
     setBusy(true)
     // Through a function, which adds them to every question of the poll: the
@@ -153,6 +185,7 @@ export function Respondents({
       p_poll_id: pollId,
       p_email: email,
       p_name: named ? name : undefined,
+      p_weight: weighted ? Number(newWeight) : undefined,
     })
     setBusy(false)
 
@@ -162,6 +195,7 @@ export function Respondents({
     }
     setNewEmail('')
     setNewName('')
+    setNewWeight('')
     notifications.show({ message: `Invited ${named ? name : email}`, color: 'green' })
     // One re-read, the page's. This used to ask for the roster itself and
     // then ask the page to read the poll as well, which was the same list
@@ -263,6 +297,10 @@ export function Respondents({
                   {label}
                   {/* The creator alone is sent the address beside a name. */}
                   {invitee.name !== null && invitee.email !== null && ` (${invitee.email})`}
+                  {/* The creator's own weights, as typed. */}
+                  {weights && invitee.email && weights.has(invitee.email) && (
+                    <> · weight {weights.get(invitee.email)}</>
+                  )}
                   {mark && <VisuallyHidden> ({mark.label.toLowerCase()})</VisuallyHidden>}
                 </Badge>
               )
@@ -310,6 +348,25 @@ export function Respondents({
               error={emailError}
               style={{ flex: '1 1 12rem' }}
             />
+            {weighted && (
+              <NumberInput
+                placeholder="Weight"
+                aria-label="Weight of the voter to invite"
+                value={newWeight}
+                onChange={(value) => {
+                  setNewWeight(value)
+                  setWeightProblem(null)
+                }}
+                onKeyDown={(e) => e.key === 'Enter' && addInvitee()}
+                error={weightProblem}
+                min={0}
+                max={WEIGHT_MAX}
+                decimalScale={2}
+                allowNegative={false}
+                hideControls
+                style={{ flex: '0 1 7rem' }}
+              />
+            )}
             <Button
               variant="light"
               onClick={addInvitee}

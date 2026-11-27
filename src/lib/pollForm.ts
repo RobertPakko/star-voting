@@ -30,6 +30,7 @@ import {
   TITLE_MAX,
   tooLong,
   VOTER_NAME_MAX,
+  WEIGHT_MAX,
 } from './limits'
 import type { DailyWindow, PollKind, PollSchedule } from './types'
 import {
@@ -141,25 +142,31 @@ export interface QuestionDraft {
    * voter's stars for earlier winners leave it. Kept whatever the variant.
    */
   carried: CarriedDraft[]
+  /**
+   * Weighted voters: every voter the question lists, with the weight their
+   * ballot counts at. Only they may vote. Kept whatever the variant.
+   */
+  weights: CarriedDraft[]
 }
 
 /**
- * One earlier voter of a sequential question: a name (an address on an invite
- * poll) and the stars they gave the winners of earlier polls. `given` is what
+ * One voter a question lists, by name (an address on an invite poll), with
+ * one number: on a sequential question the stars they gave the winners of
+ * earlier polls, on one with weighted voters their weight. `number` is what
  * the number box holds, '' while it is empty.
  */
 export interface CarriedDraft {
   /** Stable identity for the row; never sent. */
   key: string
   voter: string
-  given: number | string
+  number: number | string
 }
 
 let carriedSeq = 0
 
-export function blankCarried(voter = '', given: number | string = ''): CarriedDraft {
+export function blankCarried(voter = '', number: number | string = ''): CarriedDraft {
   carriedSeq += 1
-  return { key: `carried-${carriedSeq}`, voter, given }
+  return { key: `carried-${carriedSeq}`, voter, number }
 }
 
 /**
@@ -168,7 +175,7 @@ export function blankCarried(voter = '', given: number | string = ''): CarriedDr
  * stars is somebody new to the run, counted at the average weight.
  */
 const isBlankCarried = (row: CarriedDraft, isOpen: boolean) =>
-  row.given === '' && (!isOpen || !row.voter.trim())
+  row.number === '' && (!isOpen || !row.voter.trim())
 
 /**
  * An invite poll's earlier voters are its invitees, so the rows are the
@@ -179,7 +186,7 @@ const isBlankCarried = (row: CarriedDraft, isOpen: boolean) =>
 export function carriedForInvitees(rows: CarriedDraft[], invited: string[]): CarriedDraft[] {
   const byVoter = new Map(rows.map((row) => [row.voter.trim().toLowerCase(), row]))
   const next = invited.map(
-    (email) => byVoter.get(email) ?? { key: `carried-invitee-${email}`, voter: email, given: '' },
+    (email) => byVoter.get(email) ?? { key: `carried-invitee-${email}`, voter: email, number: '' },
   )
   const same = next.length === rows.length && next.every((row, i) => row === rows[i])
   return same ? rows : next
@@ -195,8 +202,57 @@ export function carriedOf(
     .filter((row) => !isBlankCarried(row, isOpen))
     .map((row) => ({
       voter: isOpen ? row.voter.trim() : row.voter.trim().toLowerCase(),
-      given: Number(row.given),
+      given: Number(row.number),
     }))
+}
+
+/**
+ * A question's weighted voters as sent, or null for a question without the
+ * variant. Every invitee has a row, and none may be left without a weight
+ * (`validateWeights`); an open poll's rows left wholly empty are dropped.
+ */
+export function weightsOf(
+  question: QuestionDraft,
+  isOpen: boolean,
+): { voter: string; weight: number }[] | null {
+  if (variantOf(question) !== 'weighted') return null
+  return question.weights
+    .filter((row) => !isBlankWeight(row, isOpen))
+    .map((row) => ({
+      voter: isOpen ? row.voter.trim() : row.voter.trim().toLowerCase(),
+      weight: Number(row.number),
+    }))
+}
+
+/** An open poll's weighted-voter row left wholly empty, and so ignored. */
+const isBlankWeight = (row: CarriedDraft, isOpen: boolean) =>
+  isOpen && row.number === '' && !row.voter.trim()
+
+/**
+ * The list a question sends as its `carried` voters: a sequence's or the
+ * weights, whichever its variant takes, and null for neither.
+ */
+export const listedOf = (question: QuestionDraft, isOpen: boolean) =>
+  carriedOf(question, isOpen) ?? weightsOf(question, isOpen)
+
+/**
+ * A fresh copy of another question's weighted voters, for a question just
+ * given the variant: one person has one weight across a poll, so it is typed
+ * once. Null where there is none to copy, or where this question's own list
+ * has anything in it already.
+ */
+export function copiedWeights(
+  question: QuestionDraft,
+  questions: QuestionDraft[],
+): CarriedDraft[] | null {
+  if (question.weights.some((row) => row.number !== '' || row.voter.trim())) return null
+  const source = questions.find(
+    (other) =>
+      other.key !== question.key &&
+      variantOf(other) === 'weighted' &&
+      other.weights.some((row) => row.number !== ''),
+  )
+  return source ? source.weights.map((row) => blankCarried(row.voter, row.number)) : null
 }
 
 let questionSeq = 0
@@ -221,6 +277,7 @@ export function blankQuestion(): QuestionDraft {
     offsetPicked: false,
     datesMoved: 0,
     carried: [blankCarried()],
+    weights: [blankCarried()],
   }
 }
 
@@ -375,9 +432,13 @@ export interface FormErrors {
   budgets: Record<number, string>
   /** An assignment of times' places per time, by question index. */
   places: Record<number, string>
-  /** A sequential question's list of earlier voters, by question index. */
+  /**
+   * A sequential question's list of earlier voters, or a weighted one's
+   * voters, by question index. A question takes one variant, so the two never
+   * share a key.
+   */
   carried: Record<number, string>
-  /** One earlier voter's name and stars, by `optionKey()` (question, row). */
+  /** One listed voter's name and number, by `optionKey()` (question, row). */
   carriedVoters: Record<string, string>
   carriedGiven: Record<string, string>
 }
@@ -487,13 +548,82 @@ function validateCarried(
       else seen.set(folded, index)
     }
 
-    const given = row.given === '' ? NaN : Number(row.given)
-    if (row.given === '') {
+    const given = row.number === '' ? NaN : Number(row.number)
+    if (row.number === '') {
       errors.carriedGiven[key] = 'How many stars did they give earlier winners?'
     } else if (!Number.isFinite(given) || given < 0 || given > GIVEN_MAX) {
       errors.carriedGiven[key] = `From 0 to ${GIVEN_MAX.toLocaleString('en-US')}.`
     }
   })
+}
+
+/**
+ * A question's weighted voters. Mirrors `insert_carried_weights` and
+ * `validate_voter_weight`: named, once each, an invitee on an invite poll,
+ * each with a weight (`weightError`). Only listed voters vote, so no
+ * invitee's row may be left empty; an open poll's row left wholly empty is
+ * ignored.
+ */
+function validateWeights(
+  question: QuestionDraft,
+  questionIndex: number,
+  isOpen: boolean,
+  invited: Set<string>,
+  errors: FormErrors,
+) {
+  const rows = question.weights.filter((row) => !isBlankWeight(row, isOpen))
+  if (rows.length === 0) {
+    errors.carried[questionIndex] = isOpen
+      ? 'Add the voters and their weights, or choose another variant.'
+      : 'Add people to the invite list to give them weights, or choose another variant.'
+    return
+  }
+  if (rows.length > MAX_CARRIED) {
+    errors.carried[questionIndex] =
+      `A poll can list ${MAX_CARRIED} weighted voters; this one has ${rows.length}.`
+  }
+
+  const seen = new Map<string, number>()
+  question.weights.forEach((row, index) => {
+    if (isBlankWeight(row, isOpen)) return
+    const key = optionKey(questionIndex, index)
+    const voter = row.voter.trim()
+    const folded = voter.toLowerCase()
+
+    if (!voter) {
+      errors.carriedVoters[key] = 'Give this voter a name.'
+    } else if (!isOpen && !invited.has(folded)) {
+      errors.carriedVoters[key] = 'Not on the invite list above.'
+    } else if (isOpen && voter.length > VOTER_NAME_MAX) {
+      errors.carriedVoters[key] = tooLong('A name', voter.length, VOTER_NAME_MAX)
+    } else {
+      const first = seen.get(folded)
+      if (first !== undefined) errors.carriedVoters[key] = `Same as voter ${first + 1}.`
+      else seen.set(folded, index)
+    }
+
+    const weight = weightError(row.number)
+    if (weight) errors.carriedGiven[key] = weight
+  })
+}
+
+/**
+ * The refusal for a weight: '' is none, and otherwise it must be above 0, at
+ * most `WEIGHT_MAX`, to two decimal places, as `validate_voter_weight` has it.
+ * Null where it is one.
+ */
+export function weightError(value: number | string): string | null {
+  if (value === '') return 'Give them a weight.'
+  const n = Number(value)
+  if (
+    !Number.isFinite(n) ||
+    n <= 0 ||
+    n > WEIGHT_MAX ||
+    Math.abs(Math.round(n * 100) - n * 100) > 1e-6
+  ) {
+    return `More than 0 and up to ${WEIGHT_MAX.toLocaleString('en-US')}, to two decimal places.`
+  }
+  return null
 }
 
 /**
@@ -550,6 +680,9 @@ export function validate(form: {
   form.questions.forEach((question, questionIndex) => {
     if (variantOf(question) === 'sequential') {
       validateCarried(question, questionIndex, form.isOpen, invited, errors)
+    }
+    if (variantOf(question) === 'weighted') {
+      validateWeights(question, questionIndex, form.isOpen, invited, errors)
     }
 
     if (form.multiQuestion) {

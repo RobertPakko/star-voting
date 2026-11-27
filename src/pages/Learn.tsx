@@ -28,6 +28,7 @@ import {
   CoinsIcon,
   EyeIcon,
   RepeatIcon,
+  ScalesIcon,
   UsersThreeIcon,
   WarningIcon,
   type Icon,
@@ -45,6 +46,7 @@ import {
   SAMPLE_RESULT_SNACKS_ID,
   SAMPLE_RESULT_TIME_ID,
   SAMPLE_SEQUENTIAL_ID,
+  SAMPLE_WEIGHTED_ID,
   sampleResultAs,
 } from '../lib/samplePoll'
 import {
@@ -795,8 +797,9 @@ export function AllChoices() {
  * each, folded as `AllChoices` folds its choices and opened the same way by
  * `?section=`. A question takes one variant at most; each section names the
  * choices it works with as tags, and ends on its example in the sample poll:
- * the calendar question, the film question weighed as a sequel, and the
- * snacks bought out of a budget.
+ * the calendar question, the film question weighed as a sequel, the film
+ * question at weights given to its voters, and the snacks bought out of a
+ * budget.
  */
 export function PollVariants() {
   usePageTitle('Poll variants')
@@ -804,6 +807,7 @@ export function PollVariants() {
   const winner = runoffWinner(DINNER, finalistsOf(DINNER))
   const weeks = weeksOf([DINNER, DINNER, DINNER, WITH_LATECOMER])
   const latecomer = votersOf(DINNER).length
+  const family = weightedStarOf(DINNER, FAMILY)
   const budget = budgetOf(DINNER, COSTS, BUDGET)
   const budgetReduced = votersOf(DINNER).filter((voter) => budget.spots[1].weights[voter] < 1)
   const popular = byPopularity(DINNER, COSTS, BUDGET)
@@ -916,6 +920,82 @@ export function PollVariants() {
             creation screen and manually enter the stars each voter gave to earlier winners.
           </Text>
           <WeightFormula />
+        </Choice>
+
+        <Choice
+          id={VARIANTS.weighted.section}
+          tryIt={{ variant: 'weighted' }}
+          icon={ScalesIcon}
+          color="grape"
+          title="Weighted voters"
+          tags={['Best option', 'Multiple winners', 'Proportional winners', 'Fractional winners']}
+          tagsLabel="Works with"
+          example={pollPath(SAMPLE_WEIGHTED_ID)}
+        >
+          <Requirement icon={UsersThreeIcon}>
+            We know who is voting and how much each of their ballots should count.
+          </Requirement>
+          <Text>
+            Sometimes voters shouldn&rsquo;t all count the same: one person voting for a whole
+            household, owners with different numbers of units in a building, or members with
+            different numbers of shares. <strong>Weighted voters</strong> gives every voter a
+            weight, and each ballot counts as that many ballots.
+          </Text>
+          <Text>
+            Let&rsquo;s say that at the next dinner, the{' '}
+            {FAMILY.flatMap((weight, voter) =>
+              weight === 1
+                ? []
+                : [`${ORDINALS[voter]} friend is voting for ${FAMILY_WORDS[weight]}`],
+            ).join(' and the ')}
+            :
+          </Text>
+          <EmojiTable caption="Each friend's weight" rows={weightRows(FAMILY)} rowLabel="Voter" />
+          <Text>Every star on a ballot counts as many times as the ballot&rsquo;s weight:</Text>
+          <EmojiTable
+            caption="Everyone's stars at their ballot's weight, totalled; the two highest become finalists"
+            rows={weightedScoreRows(DINNER, FAMILY)}
+            totalLabel="Score"
+          />
+          <Then>
+            {labelOf(family.finalists[0])} and {family.finalists[1]} go to a runoff
+          </Then>
+          <Text>
+            In the runoff, each friend votes for the finalist they gave more stars, and their vote
+            counts as their weight:
+          </Text>
+          <EmojiTable
+            caption="The runoff, each friend's vote counted as their weight"
+            rows={weightedRunoffRows(DINNER, FAMILY)}
+            totalLabel="Votes"
+          />
+          <Text>
+            {family.level ? (
+              <>
+                The runoff is level at {family.votes[0]} votes each, so it goes to the finalist with
+                the higher score: <strong>{family.winner}</strong> wins,{' '}
+                {family.totals[family.winner]} to{' '}
+                {family.totals[family.finalists.find((f) => f !== family.winner)!]}.
+              </>
+            ) : (
+              <>
+                <strong>{labelOf(family.winner)}</strong> wins.
+              </>
+            )}{' '}
+            Without the weights, {winner} would have won.
+          </Text>
+          <Text>
+            With <strong>multiple winners</strong> and <strong>proportional winners</strong> each
+            ballot starts at its weight, and with <strong>fractional winners</strong> each voter
+            counts as that many voters, so a family of three gets three people&rsquo;s share.
+          </Text>
+          <Text>
+            Only the voters the poll lists can vote. On an invite poll every invitee is given a
+            weight; with a link, voters choose their name from the list. Everyone can see who has
+            voted and, once the results are out, every ballot with its weight. With weights chosen
+            freely, totals of private ballots could reveal how individual voters voted, so a poll
+            with weighted voters always publishes its ballots.
+          </Text>
         </Choice>
 
         <Choice
@@ -2215,10 +2295,13 @@ const weightedTotal = (ratings: Ratings, option: string, weights: readonly numbe
 /** A number of stars or votes as the page writes it: whole, or to one decimal place. */
 const shown = (n: number) => Math.round(n * 10) / 10
 
-/** A ballot's score at its strength: a keycap where it comes out whole, a figure otherwise. */
+/**
+ * A ballot's score at its strength: a keycap where it comes out a whole digit,
+ * a figure otherwise (a fraction, or ten stars and more at a weight above one).
+ */
 function weighted(score: number, weight: number): Cell {
   const worth = score * weight
-  if (Number.isInteger(worth)) return keycap(worth)
+  if (Number.isInteger(worth) && worth <= 9) return keycap(worth)
   return { emoji: shown(worth), said: String(shown(worth)), figure: true }
 }
 
@@ -2435,6 +2518,87 @@ const WITH_LATECOMER: Ratings = {
   pizza: [...DINNER.pizza, 0],
   tacos: [...DINNER.tacos, 5],
   sushi: [...DINNER.sushi, 3],
+}
+
+/**
+ * *Weighted voters*' example: the dinner again, with the first friend also
+ * voting for their partner (2) and the fourth for their two kids (3). Tacos
+ * leads on stars, 27 to pizza's 21, and the runoff is level at 4 votes each,
+ * so it goes to the higher score and tacos wins, where without the weights
+ * pizza does. `66_weighted_voters` counts the same ballots.
+ */
+const FAMILY: readonly number[] = [2, 1, 1, 3, 1, 1]
+
+/** Who each friend is voting for, by their weight, in the words the page uses. */
+const FAMILY_WORDS: Record<number, string> = {
+  2: 'themselves and their partner',
+  3: 'themselves and their two kids',
+}
+
+/**
+ * STAR with every ballot counted at its weight: the two highest weighted
+ * totals go to the runoff, where each friend's vote counts as their weight,
+ * and a level runoff goes to the higher total, as STAR's rule has it.
+ */
+function weightedStarOf(ratings: Ratings, weights: readonly number[]) {
+  const totals = Object.fromEntries(
+    optionsOf(ratings).map((option) => [option, weightedTotal(ratings, option, weights)]),
+  )
+  const finalists = optionsOf(ratings)
+    .sort((x, y) => totals[y] - totals[x])
+    .slice(0, 2)
+  const votes = runoffVotes(ratings, finalists, weights)
+  const level = votes[0] === votes[1]
+  const winner = level
+    ? totals[finalists[0]] >= totals[finalists[1]]
+      ? finalists[0]
+      : finalists[1]
+    : votes[0] > votes[1]
+      ? finalists[0]
+      : finalists[1]
+  return { totals, finalists, votes, level, winner }
+}
+
+/** Each friend's weight, as one row of the table. */
+function weightRows(weights: readonly number[]): Row[] {
+  return [
+    {
+      name: 'weight',
+      heading: { emoji: '⚖️', said: 'Weight' },
+      cells: weights.map(keycap),
+    },
+  ]
+}
+
+/** The scoring round with every star counted at its ballot's weight. */
+function weightedScoreRows(ratings: Ratings, weights: readonly number[]): Row[] {
+  const { totals, finalists } = weightedStarOf(ratings, weights)
+  return optionsOf(ratings).map((name) => ({
+    name,
+    cells: ratings[name].map((score, voter) => weighted(score, weights[voter])),
+    total: totals[name],
+    out: !finalists.includes(name),
+  }))
+}
+
+/**
+ * The runoff with every vote counted as its ballot's weight: a friend backing
+ * a finalist is drawn as the number of votes they cast for it.
+ */
+function weightedRunoffRows(ratings: Ratings, weights: readonly number[]): Row[] {
+  const { finalists, votes } = weightedStarOf(ratings, weights)
+  return withWinner(
+    optionsOf(ratings).map((name): Row => {
+      const at = finalists.indexOf(name)
+      if (at < 0) {
+        return { name, out: true, cells: votersOf(ratings).map(() => blank('eliminated')) }
+      }
+      const cells = votersOf(ratings).map((voter): Cell =>
+        favoriteOf(ratings, voter, finalists) === name ? keycap(weights[voter]) : blank('no vote'),
+      )
+      return { name, cells, total: votes[at] }
+    }),
+  )
 }
 
 /** One poll of a run of sequential polls. */

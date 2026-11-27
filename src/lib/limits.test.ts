@@ -13,6 +13,7 @@ import {
   POLL_DESCRIPTION_MAX,
   TITLE_MAX,
   VOTER_NAME_MAX,
+  WEIGHT_MAX,
 } from './limits'
 import { SCORING_ROWS_MAX } from './resultsRows'
 
@@ -147,6 +148,10 @@ describe('the form and the database agree about', () => {
 
   test('how big a cost or a budget may be', () => {
     expect(guard('validate_amount', 'p_value >')).toBe(AMOUNT_MAX)
+  })
+
+  test("how big a voter's weight may be", () => {
+    expect(guard('validate_voter_weight', 'p_value >')).toBe(WEIGHT_MAX)
   })
 
   test('how long a contact message and its reply address may be', () => {

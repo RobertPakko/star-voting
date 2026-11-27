@@ -79,6 +79,13 @@ export const MAX_INVITEES = 500
 export const AMOUNT_MAX = 1_000_000_000
 
 /**
+ * A weighted voter's weight: above 0 and at most this, to two decimal places
+ * (units, shares, a percentage). Matches `validate_voter_weight`; the
+ * ceiling only catches a typo, as the budget's does.
+ */
+export const WEIGHT_MAX = 1_000_000_000
+
+/**
  * "Too long, by this much" — the number a writer needs is how much to cut,
  * not what the ceiling was.
  */

@@ -418,6 +418,7 @@ export const pollResultsSchema = z.object({
     ])
     .nullable(),
   weighted: z.boolean().optional(),
+  voter_weights: z.boolean().optional(),
   voters_shown: z.boolean().optional(),
   ballots_shown: z.boolean().optional(),
   calendar: z.boolean(),
@@ -440,6 +441,7 @@ export const ballotSheetSchema = z.object({
       voter: z.string().nullable(),
       scores: z.record(z.string(), z.number()),
       given: z.number().optional(),
+      weight: z.number().optional(),
     }),
   ),
 }) satisfies z.ZodType<BallotSheet>

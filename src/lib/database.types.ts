@@ -21,6 +21,7 @@ export type Database = {
         Row: {
           account_id: string | null
           given: number | null
+          weight: number | null
           id: string
           poll_id: string
           revised_at: string | null
@@ -32,6 +33,7 @@ export type Database = {
         Insert: {
           account_id?: string | null
           given?: number | null
+          weight?: number | null
           id?: string
           poll_id: string
           revised_at?: string | null
@@ -43,6 +45,7 @@ export type Database = {
         Update: {
           account_id?: string | null
           given?: number | null
+          weight?: number | null
           id?: string
           poll_id?: string
           revised_at?: string | null
@@ -366,7 +369,7 @@ export type Database = {
       begin_account_carry_over: { Args: never; Returns: string }
       close_poll: { Args: { p_poll_id: string }; Returns: undefined }
       invite_voter: {
-        Args: { p_email: string; p_name?: string; p_poll_id: string }
+        Args: { p_email: string; p_name?: string; p_poll_id: string; p_weight?: number }
         Returns: undefined
       }
       uninvite_voter: { Args: { p_email: string; p_poll_id: string }; Returns: undefined }
@@ -508,6 +511,7 @@ export type Database = {
       get_poll_ranking: { Args: { p_poll_id: string }; Returns: Json }
       get_poll_results: { Args: { p_poll_id: string }; Returns: Json }
       get_poll_carried_weights: { Args: { p_poll_id: string }; Returns: Json }
+      get_poll_voter_weights: { Args: { p_poll_id: string }; Returns: Json }
       get_poll_scores: { Args: { p_poll_id: string }; Returns: Json }
       insert_option: {
         Args: {

@@ -29,7 +29,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
           desired_slots: 8,
         },
         closed_at: null,
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           "A simple sample poll, so you can see what voting looks like. Submitting your vote won't do anything.",
         show_voters: true,
@@ -175,7 +175,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
         group_id: 'e0338139-5a10-2e5e-0a17-3511e2a329fd',
         schedule: null,
         closed_at: null,
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           "A simple sample poll, so you can see what voting looks like. Submitting your vote won't do anything.",
         show_voters: true,
@@ -291,7 +291,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
         group_id: 'e0338139-5a10-2e5e-0a17-3511e2a329fd',
         schedule: null,
         closed_at: null,
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           "A simple sample poll, so you can see what voting looks like. Submitting your vote won't do anything.",
         show_voters: true,
@@ -409,7 +409,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
           desired_slots: 8,
         },
         closed_at: '2026-02-13T13:37:00-08:00',
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           'An example of the results from a poll. Nine people voted on a film, a snack each and a time to meet.',
         show_voters: true,
@@ -1267,6 +1267,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
       voters_shown: true,
       ballots_shown: true,
       invited_count: 0,
+      voter_weights: false,
       votes_after_reveal: false,
       options_edited_after_votes: false,
     },
@@ -1644,7 +1645,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
         group_id: '0c0ce273-8fac-602a-659a-427718fdd95e',
         schedule: null,
         closed_at: '2026-02-13T13:37:00-08:00',
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           'An example of the results from a poll. Nine people voted on a film, a snack each and a time to meet.',
         show_voters: true,
@@ -2304,8 +2305,571 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
       voters_shown: true,
       ballots_shown: true,
       invited_count: 0,
+      voter_weights: false,
       votes_after_reveal: false,
       options_edited_after_votes: false,
+    },
+    weighted: {
+      scores: [
+        {
+          id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+          name: 'Paddington 2',
+          total_score: 38,
+          average_score: 3.17,
+        },
+        {
+          id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+          name: 'The Matrix',
+          total_score: 37,
+          average_score: 3.08,
+        },
+        {
+          id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+          name: 'Knives Out',
+          total_score: 34,
+          average_score: 2.83,
+        },
+        {
+          id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+          name: 'Spirited Away',
+          total_score: 33,
+          average_score: 2.75,
+        },
+        {
+          id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+          name: 'Mean Girls',
+          total_score: 15,
+          average_score: 1.25,
+        },
+        {
+          id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+          name: 'Honeyland',
+          total_score: 12,
+          average_score: 1.0,
+        },
+      ],
+      ballots: {
+        ballots: [
+          {
+            voter: 'Ana',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 5,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 3,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 4,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 0,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 2,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 1,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Ben',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 4,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 5,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 3,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 1,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 2,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 1,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Chloe',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 4,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 2,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 5,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 5,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 3,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 0,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Diego',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 2,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 4,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 2,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 0,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 5,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 1,
+            },
+            weight: 3,
+          },
+          {
+            voter: 'Erin',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 5,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 2,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 4,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 1,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 3,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 2,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Farid',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 3,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 4,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 3,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 2,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 2,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 2,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Gina',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 2,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 1,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 2,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 0,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 5,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 2,
+            },
+            weight: 1,
+          },
+          {
+            voter: 'Hugo',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 1,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 3,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 3,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 1,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 2,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 1,
+            },
+            weight: 2,
+          },
+          {
+            voter: 'Iris',
+            scores: {
+              '08726bf7-0f4d-190a-d5ed-c00d0565abbe': 3,
+              '240967c0-62e5-88a7-a662-5dc029b84eaf': 2,
+              '283438a5-4cf9-8a00-c399-cf9c72c9b2ac': 0,
+              '39a0de7f-1759-b30e-263f-30c1cb117e16': 1,
+              '7ddc6826-8f1e-3e14-ac34-e915a79c202e': 2,
+              'b50cd426-947e-4697-2dbc-db6c26d1e385': 2,
+            },
+            weight: 1,
+          },
+        ],
+        options: [
+          {
+            id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+            name: 'Knives Out',
+          },
+          {
+            id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+            name: 'Spirited Away',
+          },
+          {
+            id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+            name: 'The Matrix',
+          },
+          {
+            id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+            name: 'Paddington 2',
+          },
+          {
+            id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+            name: 'Mean Girls',
+          },
+          {
+            id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+            name: 'Honeyland',
+          },
+        ],
+        voters_named: true,
+      },
+      ranking: [
+        {
+          place: 1,
+          runoff: {
+            ties: 1.0,
+            prefers_a: 6.0,
+            prefers_b: 5.0,
+            resolved_by: 'preference',
+            five_stars_a: 4.0,
+            five_stars_b: 1.0,
+          },
+          options: [
+            {
+              id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+              name: 'Paddington 2',
+              total_score: 38,
+            },
+          ],
+          finalists: [
+            '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+            '240967c0-62e5-88a7-a662-5dc029b84eaf',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Paddington 2', 'The Matrix'],
+        },
+        {
+          place: 2,
+          runoff: {
+            ties: 0.0,
+            prefers_a: 7.0,
+            prefers_b: 5.0,
+            resolved_by: 'preference',
+            five_stars_a: 1.0,
+            five_stars_b: 2.0,
+          },
+          options: [
+            {
+              id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+              name: 'The Matrix',
+              total_score: 37,
+            },
+          ],
+          finalists: [
+            '240967c0-62e5-88a7-a662-5dc029b84eaf',
+            '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+          ],
+          tiebreaks: [],
+          finalist_names: ['The Matrix', 'Knives Out'],
+        },
+        {
+          place: 3,
+          runoff: {
+            ties: 5.0,
+            prefers_a: 4.0,
+            prefers_b: 3.0,
+            resolved_by: 'preference',
+            five_stars_a: 2.0,
+            five_stars_b: 1.0,
+          },
+          options: [
+            {
+              id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+              name: 'Knives Out',
+              total_score: 34,
+            },
+          ],
+          finalists: [
+            '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+            '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Knives Out', 'Spirited Away'],
+        },
+        {
+          place: 4,
+          runoff: {
+            ties: 1.0,
+            prefers_a: 10.0,
+            prefers_b: 1.0,
+            resolved_by: 'preference',
+            five_stars_a: 1.0,
+            five_stars_b: 0.0,
+          },
+          options: [
+            {
+              id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+              name: 'Spirited Away',
+              total_score: 33,
+            },
+          ],
+          finalists: [
+            '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+            'b50cd426-947e-4697-2dbc-db6c26d1e385',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Spirited Away', 'Mean Girls'],
+        },
+        {
+          place: 5,
+          runoff: {
+            ties: 4.0,
+            prefers_a: 7.0,
+            prefers_b: 1.0,
+            resolved_by: 'preference',
+            five_stars_a: 0.0,
+            five_stars_b: 1.0,
+          },
+          options: [
+            {
+              id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+              name: 'Mean Girls',
+              total_score: 15,
+            },
+          ],
+          finalists: [
+            'b50cd426-947e-4697-2dbc-db6c26d1e385',
+            '39a0de7f-1759-b30e-263f-30c1cb117e16',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Mean Girls', 'Honeyland'],
+        },
+        {
+          place: 6,
+          runoff: null,
+          options: [
+            {
+              id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+              name: 'Honeyland',
+              total_score: 12,
+            },
+          ],
+          finalists: ['39a0de7f-1759-b30e-263f-30c1cb117e16'],
+          tiebreaks: [],
+          finalist_names: ['Honeyland'],
+        },
+      ],
+      results: {
+        tie: false,
+        kind: 'option',
+        mode: 'open',
+        runoff: {
+          ties: 1.0,
+          prefers_a: 6.0,
+          prefers_b: 5.0,
+          resolved_by: 'preference',
+          five_stars_a: 4.0,
+          five_stars_b: 1.0,
+        },
+        options: [
+          {
+            id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+            name: 'Paddington 2',
+            description:
+              "Paddington, now happily settled with the Brown family and a popular member of the local community, picks up a series of odd jobs to buy the perfect present for his Aunt Lucy's 100th birthday, only for the gift to be stolen.",
+            total_score: 38,
+            average_score: 3.17,
+          },
+          {
+            id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+            name: 'The Matrix',
+            description:
+              'A computer hacker discovers that his life is nothing more than an elaborate simulation run by an evil AI.',
+            total_score: 37,
+            average_score: 3.08,
+          },
+          {
+            id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+            name: 'Knives Out',
+            description:
+              'When renowned crime novelist Harlan Thrombey is found dead at his estate just after his 85th birthday, the inquisitive and debonair Detective Benoit Blanc is mysteriously enlisted to investigate.',
+            total_score: 34,
+            average_score: 2.83,
+          },
+          {
+            id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+            name: 'Spirited Away',
+            description:
+              "During her family's move to the suburbs, a sullen 10-year-old girl wanders into a world ruled by gods, witches and spirits, and where humans are changed into beasts.",
+            total_score: 33,
+            average_score: 2.75,
+          },
+          {
+            id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+            name: 'Mean Girls',
+            description:
+              'Cady Heron is a hit with The Plastics, the A-list girl clique at her new school, until she makes the mistake of falling for Aaron Samuels, the ex-boyfriend of alpha Plastic Regina George.',
+            total_score: 15,
+            average_score: 1.25,
+          },
+          {
+            id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+            name: 'Honeyland',
+            description:
+              'The last female bee-hunter in Europe must save the bees and return the natural balance in Honeyland, when a family of nomadic beekeepers invade her land and threaten her livelihood.',
+            total_score: 12,
+            average_score: 1.0,
+          },
+        ],
+        calendar: false,
+        weighted: true,
+        finalists: ['7ddc6826-8f1e-3e14-ac34-e915a79c202e', '240967c0-62e5-88a7-a662-5dc029b84eaf'],
+        tiebreaks: [],
+        winner_id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+        kind_value: null,
+        kind_result: null,
+        voter_count: 9,
+        closed_early: false,
+        option_count: 6,
+        voters_shown: true,
+        ballots_shown: true,
+        invited_count: 0,
+        voter_weights: true,
+        votes_after_reveal: false,
+        options_edited_after_votes: false,
+      },
+      multiple_winners: [
+        {
+          place: 1,
+          runoff: {
+            ties: 1.0,
+            prefers_a: 6.0,
+            prefers_b: 5.0,
+            resolved_by: 'preference',
+            five_stars_a: 4.0,
+            five_stars_b: 1.0,
+          },
+          options: [
+            {
+              id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+              name: 'Paddington 2',
+              total_score: 38.0,
+            },
+          ],
+          finalists: [
+            '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+            '240967c0-62e5-88a7-a662-5dc029b84eaf',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Paddington 2', 'The Matrix'],
+        },
+        {
+          place: 2,
+          runoff: {
+            ties: 0.0,
+            prefers_a: 4.357143,
+            prefers_b: 3.178571,
+            resolved_by: 'preference',
+            five_stars_a: 0.714286,
+            five_stars_b: 1.339286,
+          },
+          options: [
+            {
+              id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+              name: 'The Matrix',
+              total_score: 23.285714,
+            },
+          ],
+          finalists: [
+            '240967c0-62e5-88a7-a662-5dc029b84eaf',
+            '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+          ],
+          tiebreaks: [],
+          finalist_names: ['The Matrix', 'Knives Out'],
+        },
+        {
+          place: 3,
+          runoff: {
+            ties: 1.980519,
+            prefers_a: 1.972222,
+            prefers_b: 1.5,
+            resolved_by: 'preference',
+            five_stars_a: 1.0,
+            five_stars_b: 0.5,
+          },
+          options: [
+            {
+              id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+              name: 'Knives Out',
+              total_score: 15.748918,
+            },
+          ],
+          finalists: [
+            '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+            '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Knives Out', 'Spirited Away'],
+        },
+        {
+          place: 4,
+          runoff: {
+            ties: 0.384615,
+            prefers_a: 3.540043,
+            prefers_b: 0.416667,
+            resolved_by: 'preference',
+            five_stars_a: 0.357143,
+            five_stars_b: 0.0,
+          },
+          options: [
+            {
+              id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+              name: 'Spirited Away',
+              total_score: 11.832813,
+            },
+          ],
+          finalists: [
+            '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+            'b50cd426-947e-4697-2dbc-db6c26d1e385',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Spirited Away', 'Mean Girls'],
+        },
+        {
+          place: 5,
+          runoff: {
+            ties: 1.271561,
+            prefers_a: 2.109649,
+            prefers_b: 0.263158,
+            resolved_by: 'preference',
+            five_stars_a: 0.0,
+            five_stars_b: 0.263158,
+          },
+          options: [
+            {
+              id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+              name: 'Mean Girls',
+              total_score: 4.688486,
+            },
+          ],
+          finalists: [
+            'b50cd426-947e-4697-2dbc-db6c26d1e385',
+            '39a0de7f-1759-b30e-263f-30c1cb117e16',
+          ],
+          tiebreaks: [],
+          finalist_names: ['Mean Girls', 'Honeyland'],
+        },
+        {
+          place: 6,
+          runoff: null,
+          options: [
+            {
+              id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+              name: 'Honeyland',
+              total_score: 3.35401,
+            },
+          ],
+          finalists: ['39a0de7f-1759-b30e-263f-30c1cb117e16'],
+          tiebreaks: [],
+          finalist_names: ['Honeyland'],
+        },
+      ],
+      fractional_winners: [
+        {
+          id: '7ddc6826-8f1e-3e14-ac34-e915a79c202e',
+          name: 'Paddington 2',
+          share: 0.514824,
+        },
+        {
+          id: '240967c0-62e5-88a7-a662-5dc029b84eaf',
+          name: 'The Matrix',
+          share: 0.474386,
+        },
+        {
+          id: '08726bf7-0f4d-190a-d5ed-c00d0565abbe',
+          name: 'Knives Out',
+          share: 0.010791,
+        },
+        {
+          id: '39a0de7f-1759-b30e-263f-30c1cb117e16',
+          name: 'Honeyland',
+          share: 0.0,
+        },
+        {
+          id: 'b50cd426-947e-4697-2dbc-db6c26d1e385',
+          name: 'Mean Girls',
+          share: 0.0,
+        },
+        {
+          id: '283438a5-4cf9-8a00-c399-cf9c72c9b2ac',
+          name: 'Spirited Away',
+          share: 0.0,
+        },
+      ],
     },
     consensus: {
       floor: 2,
@@ -2750,6 +3314,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
         voters_shown: true,
         ballots_shown: true,
         invited_count: 0,
+        voter_weights: false,
         votes_after_reveal: false,
         options_edited_after_votes: false,
       },
@@ -3134,7 +3699,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
         group_id: '0c0ce273-8fac-602a-659a-427718fdd95e',
         schedule: null,
         closed_at: '2026-02-13T13:37:00-08:00',
-        created_at: '2026-11-19T22:20:50.37611-08:00',
+        created_at: '2026-11-27T09:18:15.144076-08:00',
         description:
           'An example of the results from a poll. Nine people voted on a film, a snack each and a time to meet.',
         show_voters: true,
@@ -3946,6 +4511,7 @@ export const SAMPLE_PAYLOADS: SamplePayloads = {
       voters_shown: true,
       ballots_shown: true,
       invited_count: 0,
+      voter_weights: false,
       votes_after_reveal: false,
       options_edited_after_votes: false,
     },

@@ -65,8 +65,9 @@ import {
   blankOption,
   blankQuestion,
   startingQuestion,
-  carriedOf,
   carriedForInvitees,
+  copiedWeights,
+  listedOf,
   gridOf,
   isBudgetQuestion,
   isTimeQuestion,
@@ -120,6 +121,12 @@ import { announce } from '../lib/announce'
  */
 const ASSIGNMENT_SHOWS_VOTERS = 'An option assignment says who gets which option.'
 const GROUPS_SHOW_VOTERS = 'Group formation says who is in which group.'
+/**
+ * Why both switches are on and fixed while a question weighs its voters: a
+ * weight the creator chose could read a private ballot off the totals, and
+ * everybody can check the weights only on a published sheet.
+ */
+const WEIGHTS_SHOWN = 'Weighted voters shows who voted and each ballot with its weight.'
 
 /** The *Variant* select's value for none, which a Select needs as a string. */
 const NO_VARIANT = 'none'
@@ -201,11 +208,15 @@ export function CreatePoll() {
   const namesVoters = questions.some((q) => q.kind === 'assignment')
     ? ASSIGNMENT_SHOWS_VOTERS
     : GROUPS_SHOW_VOTERS
-  const votersShown = showVoters || namingVoters
-  const publishBallots = anySequential ? votersShown : showBallots
+  // Weighted voters shows both: see WEIGHTS_SHOWN.
+  const anyWeighted = questions.some((question) => variantOf(question) === 'weighted')
+  const votersShown = showVoters || namingVoters || anyWeighted
+  const publishBallots = anyWeighted || (anySequential ? votersShown : showBallots)
+  const shownBecause = anyWeighted ? WEIGHTS_SHOWN : namingVoters ? namesVoters : undefined
 
-  // An invite poll's earlier voters are its invitees: each sequential
-  // question's rows follow the invite list, so no address is typed twice.
+  // An invite poll's listed voters are its invitees: each sequential or
+  // weighted question's rows follow the invite list, so no address is typed
+  // twice.
   const invitedList = isOpen
     ? null
     : Array.from(
@@ -223,9 +234,10 @@ export function CreatePoll() {
       let changed = false
       const next = prev.map((question) => {
         const carried = carriedForInvitees(question.carried, invited)
-        if (carried === question.carried) return question
+        const weights = carriedForInvitees(question.weights, invited)
+        if (carried === question.carried && weights === question.weights) return question
         changed = true
-        return { ...question, carried }
+        return { ...question, carried, weights }
       })
       return changed ? next : prev
     })
@@ -486,9 +498,35 @@ export function CreatePoll() {
         setEmails(allEmails.filter((e) => e !== myEmail))
       }
 
+      // Weighted voters copy across with their weights, which only the
+      // creator can read. A question that weighs its voters stays one in a
+      // sequel too, since a question takes one variant.
+      const sources = source.group_id ? sourceRows : [source as Poll]
+      const weighed = await Promise.all(
+        sources.map(async (row) => {
+          const { data } = await supabase.rpc('get_poll_voter_weights', { p_poll_id: row.id })
+          return Array.isArray(data) ? (data as { voter: string; weight: number }[]) : []
+        }),
+      )
+      if (cancelled) return
+      if (weighed.some((rows) => rows.length > 0)) {
+        setQuestions((prev) =>
+          prev.map((question, i) =>
+            weighed[i]?.length
+              ? {
+                  ...question,
+                  variant: 'weighted',
+                  weights: weighed[i].map((row) => blankCarried(row.voter, row.weight)),
+                }
+              : question,
+          ),
+        )
+      }
+
       if (sequel) {
-        const sources = source.group_id ? sourceRows : [source as Poll]
-        const carried = await Promise.all(sources.map((row) => sequelOf(row, invitees)))
+        const carried = await Promise.all(
+          sources.map((row, i) => (weighed[i]?.length ? null : sequelOf(row, invitees))),
+        )
         if (cancelled) return
         const failed = carried.find((c) => typeof c === 'string')
         if (failed) setError(failed)
@@ -589,7 +627,17 @@ export function CreatePoll() {
   /** Every edit goes through `reconcileGrid`, which carries the painting onto any new grid. */
   function patchQuestion(index: number, edit: Partial<QuestionDraft>) {
     setQuestions((prev) =>
-      prev.map((q, i) => (i === index ? reconcileGrid(q, { ...q, ...edit }) : q)),
+      prev.map((q, i) => {
+        if (i !== index) return q
+        const next = reconcileGrid(q, { ...q, ...edit })
+        // Given weighted voters, a question starts from another question's
+        // weights where it has none of its own: one person, one weight.
+        if (variantOf(next) === 'weighted' && variantOf(q) !== 'weighted') {
+          const weights = copiedWeights(next, prev)
+          if (weights) return { ...next, weights }
+        }
+        return next
+      }),
     )
   }
 
@@ -697,7 +745,7 @@ export function CreatePoll() {
           kind: sentKind(question),
           kind_value: kindValueOf(question),
           schedule: null,
-          carried: carriedOf(question, isOpen),
+          carried: listedOf(question, isOpen),
           options: question.options
             .map((o) => ({
               name: o.name.trim(),
@@ -716,7 +764,7 @@ export function CreatePoll() {
         kind: sentKind(question),
         kind_value: kindValueOf(question),
         schedule: grid,
-        carried: carriedOf(question, isOpen),
+        carried: listedOf(question, isOpen),
         options: enumerateWindows(grid, marked).map((name) => ({
           name,
           description: null,
@@ -967,8 +1015,21 @@ export function CreatePoll() {
 
         {choiceFields(question, questionIndex)}
 
+        {variantOf(question) === 'weighted' && (
+          <CarriedVoters
+            variant="weighted"
+            rows={question.weights}
+            isOpen={isOpen}
+            onChange={(rows) => patchQuestion(questionIndex, { weights: rows })}
+            listError={shown.carried[questionIndex]}
+            voterError={(i) => shown.carriedVoters[optionKey(questionIndex, i)]}
+            givenError={(i) => shown.carriedGiven[optionKey(questionIndex, i)]}
+          />
+        )}
+
         {variantOf(question) === 'sequential' && (
           <CarriedVoters
+            variant="sequential"
             rows={question.carried}
             isOpen={isOpen}
             onChange={(rows) => patchQuestion(questionIndex, { carried: rows })}
@@ -1302,16 +1363,16 @@ export function CreatePoll() {
         </Title>
         <Card withBorder p="sm">
           <Stack gap="sm">
-            {anySequential ? (
+            {anySequential || anyWeighted ? (
               <Switch
-                checked={votersShown}
-                disabled={namingVoters}
+                checked={votersShown && publishBallots}
+                disabled={namingVoters || anyWeighted}
                 onChange={(e) => {
                   setShowVoters(e.currentTarget.checked)
                   setShowBallots(e.currentTarget.checked)
                 }}
                 label="Show voters and publish ballots"
-                description={namingVoters ? namesVoters : undefined}
+                description={shownBecause}
               />
             ) : (
               <>
@@ -1320,7 +1381,7 @@ export function CreatePoll() {
                   disabled={namingVoters}
                   onChange={(e) => setShowVoters(e.currentTarget.checked)}
                   label="Show voters"
-                  description={namingVoters ? namesVoters : undefined}
+                  description={shownBecause}
                 />
 
                 <Switch

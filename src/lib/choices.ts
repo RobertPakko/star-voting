@@ -188,14 +188,15 @@ export const budgetCountOf = (kind: PollKind): BudgetCount =>
 /**
  * What a question may take on top of its choice, one at most: its options are
  * the windows of a painted calendar, its ballots are weighted by what their
- * voters won in earlier polls, or its options cost something and the winners
- * are bought out of a budget. The database holds the same rule
- * (`validate_calendar_kind`, `insert_carried_weights`).
+ * voters won in earlier polls, its ballots are weighted by the creator, or
+ * its options cost something and the winners are bought out of a budget. The
+ * database holds the same rule (`validate_calendar_kind`,
+ * `insert_carried_weights`).
  */
-export type Variant = 'time' | 'sequential' | 'budget'
+export type Variant = 'time' | 'sequential' | 'weighted' | 'budget'
 
-/** In the order the create form offers them, after *None*. */
-export const VARIANT_ORDER: Variant[] = ['time', 'sequential', 'budget']
+/** In the order the create form offers them, after *None*, and `/variants` explains them. */
+export const VARIANT_ORDER: Variant[] = ['time', 'sequential', 'weighted', 'budget']
 
 /** What each variant is called, and where `/variants` explains it. */
 export const VARIANTS: Record<Variant, { label: string; section: string; blurb: string }> = {
@@ -210,6 +211,12 @@ export const VARIANTS: Record<Variant, { label: string; section: string; blurb: 
     blurb:
       'weighs each ballot by what its voter got from earlier polls, so that over a run of polls everybody gets a turn.',
   },
+  weighted: {
+    label: 'Weighted voters',
+    section: 'weighted-voters',
+    blurb:
+      'gives every voter a weight, so that someone voting for a household, or holding more shares, counts for more.',
+  },
   budget: {
     label: 'Budget poll',
     section: 'budget-polls',
@@ -222,12 +229,14 @@ export const variantPage = (variant: Variant) => `/variants?section=${VARIANTS[v
 
 /**
  * Whether a choice may take a variant. Any may be a calendar; only what STAR
- * decides can weigh its ballots (`SEQUENTIAL_KINDS`); and only a choice of
- * several winners, or a split, can spend a budget.
+ * decides can weigh its ballots by a sequence (`SEQUENTIAL_KINDS`), and that
+ * or a split by the creator's weights (`WEIGHTED_KINDS`); and only a choice
+ * of several winners, or a split, can spend a budget.
  */
 export function variantAllowed(variant: Variant, choice: Choice): boolean {
   if (variant === 'time') return true
   if (variant === 'sequential') return SEQUENTIAL_KINDS.includes(choice)
+  if (variant === 'weighted') return WEIGHTED_KINDS.includes(choice)
   return choice === 'ranking' || choice === 'multiple' || choice === 'fractional'
 }
 
@@ -255,6 +264,14 @@ export const picksSeveral = (kind: PollKind) =>
  * each ballot at its weight. `insert_carried_weights` holds the same list.
  */
 export const SEQUENTIAL_KINDS: PollKind[] = ['option', 'ranking', 'multiple']
+
+/**
+ * The kinds that may weigh their voters: STAR's, and fractional winners,
+ * whose split counts each voter's satisfaction at their weight. A sequence's
+ * weights are not split, since a run of polls shares wins out by turns rather
+ * than by fractions. `insert_carried_weights` holds the same list.
+ */
+export const WEIGHTED_KINDS: PollKind[] = [...SEQUENTIAL_KINDS, 'fractional']
 
 /** In the order the create form offers them. */
 export const CHOICE_ORDER: Choice[] = [
@@ -389,9 +406,13 @@ export function offers(tool: ResultTool, results: PollResults) {
       tool === 'budget_variant' || (results.voters_shown === true && results.ballots_shown === true)
     )
   }
-  // A sequential poll's ballots carry weights, which only STAR's results
-  // count with; a consensus or a split of them would quietly ignore them.
-  if (results.weighted && !SEQUENTIAL_KINDS.includes(tool)) return false
+  // Weighted ballots are counted only by STAR's results, and on a poll that
+  // weighs its voters by a split as well; a consensus would quietly ignore
+  // the weights.
+  if (results.weighted) {
+    const counted = results.voter_weights ? WEIGHTED_KINDS : SEQUENTIAL_KINDS
+    if (!counted.includes(tool)) return false
+  }
   // An assignment says who gets what, so it needs a poll that names its
   // voters; and on a question that did not ask for one it needs the ballots
   // published too, since who was given what says how each of them scored

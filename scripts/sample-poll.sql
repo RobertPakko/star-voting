@@ -69,6 +69,12 @@ create table if not exists sample.link (
 --           (`example_given`, the stars each gave last month's winners),
 --           Ana, Ben, Chloe, Erin, Farid and Iris count for less, and
 --           Paddington 2 wins the runoff on weight.
+--
+--           And it is the *Weighted voters* example: Diego is voting for
+--           himself and his two kids (weight 3) and Hugo for himself and his
+--           partner (weight 2) -- `example_weights`. The Matrix and
+--           Paddington 2 go to the runoff on 37 and 38, and Paddington 2,
+--           which Diego's family loves, takes it 6 to 5.
 --   snacks  an option assignment: one snack each, with only so much of each
 --           (`places`). Gina and Iris both most want the one tub of ice
 --           cream; the draw gives it to Iris, and Gina gets the gummy bears
@@ -105,6 +111,7 @@ select $json${
       "slug": "movie",
       "title": "What are we watching?",
       "example_given": { "Ana": 9, "Ben": 7, "Chloe": 6, "Diego": 1, "Erin": 9, "Farid": 6, "Gina": 0, "Hugo": 2, "Iris": 6 },
+      "example_weights": { "Ana": 1, "Ben": 1, "Chloe": 1, "Diego": 3, "Erin": 1, "Farid": 1, "Gina": 1, "Hugo": 2, "Iris": 1 },
       "options": [
         { "name": "Knives Out", "description": "When renowned crime novelist Harlan Thrombey is found dead at his estate just after his 85th birthday, the inquisitive and debonair Detective Benoit Blanc is mysteriously enlisted to investigate." },
         { "name": "Spirited Away", "description": "During her family's move to the suburbs, a sullen 10-year-old girl wanders into a world ruled by gods, witches and spirits, and where humans are changed into beasts." },
@@ -393,6 +400,29 @@ begin
           'scores', open_poll_scores(v_poll.id),
           'ballots', open_poll_ballots(v_poll.id)));
         perform set_config('app.sequential_given', '', true);
+      end if;
+
+      -- A question with weights written down (the film) is recorded as
+      -- though it had weighed its voters: every voter listed with their
+      -- weight, every ballot carrying it, as claim_voter_weight would have
+      -- left them; then put back, so nothing else here is weighted. A
+      -- question takes its weights at creation, so there is no door to do
+      -- this through after the fact.
+      if v_json ? 'example_weights' then
+        insert into carried_weights (poll_id, voter, weight, claimed)
+        select v_poll.id, b.voter_name, (v_json -> 'example_weights' ->> b.voter_name)::numeric, true
+        from ballots b where b.poll_id = v_poll.id;
+        update ballots b set weight = (v_json -> 'example_weights' ->> b.voter_name)::numeric
+        where b.poll_id = v_poll.id;
+        v_entry := v_entry || jsonb_build_object('weighted', jsonb_build_object(
+          'results', open_poll_results(v_poll.id),
+          'ranking', open_poll_ranking(v_poll.id),
+          'multiple_winners', open_poll_multiple_winners(v_poll.id, '{}'),
+          'fractional_winners', open_poll_fractional_winners(v_poll.id, '{}'),
+          'scores', open_poll_scores(v_poll.id),
+          'ballots', open_poll_ballots(v_poll.id)));
+        update ballots set weight = null where poll_id = v_poll.id;
+        delete from carried_weights where poll_id = v_poll.id;
       end if;
     end if;
 

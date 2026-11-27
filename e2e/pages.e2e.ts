@@ -28,6 +28,11 @@ const PAGES: { path: string; title: string; name: string }[] = [
     title: 'Movie night',
     name: 'a sequential result',
   },
+  {
+    path: '#/sample-result-movie-as-weighted',
+    title: 'Movie night',
+    name: 'a weighted voters result',
+  },
   { path: '#/sample-result-snacks-as-budget', title: 'Movie night', name: 'a budget result' },
 ]
 
@@ -459,12 +464,15 @@ test.describe('all choices', () => {
 })
 
 test.describe('poll variants', () => {
-  test('folds its three variants, each naming the choices it works with', async ({ page }) => {
+  test('folds its four variants, each naming the choices it works with', async ({ page }) => {
     await page.goto('#/variants')
     const sections = page.getByRole('heading', { level: 2 }).getByRole('button')
-    await expect(sections).toHaveCount(3)
+    await expect(sections).toHaveCount(4)
     await expect(page.getByRole('button', { name: /^Budget polls/ })).toContainText(
       'Proportional winners',
+    )
+    await expect(page.getByRole('button', { name: /^Weighted voters/ })).toContainText(
+      'Fractional winners',
     )
     await page.getByRole('button', { name: /^Time polls/ }).click()
     await page.getByRole('link', { name: 'See an example' }).click()

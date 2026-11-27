@@ -656,6 +656,12 @@ export interface PollResults {
    */
   weighted?: boolean
   /**
+   * Whether the weights are the ones the creator gave the voters (weighted
+   * voters) rather than a sequence's: a split counts those, and not these.
+   * Optional until 0117 has landed everywhere.
+   */
+  voter_weights?: boolean
+  /**
    * Whether the poll shows who voted, which an option assignment needs.
    * Optional until 0103 has landed everywhere.
    */
@@ -680,6 +686,12 @@ export interface Ballot {
    * `lib/ballotWeight.ts`). Absent on every other ballot.
    */
   given?: number
+  /**
+   * On a question with weighted voters, the weight the creator gave this
+   * ballot's voter, which it counts at as written. Absent on every other
+   * ballot.
+   */
+  weight?: number
 }
 
 /** Every ballot in a poll, for auditing. Returned only once results unlock. */
