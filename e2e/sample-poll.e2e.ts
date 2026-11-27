@@ -403,9 +403,12 @@ test('consensus winners serve every voter a film they gave 3 or more', async ({ 
   // 3 stars, where no one film is given more than 2 by everybody.
   for (const film of ['Knives Out', 'The Matrix', 'Paddington 2'])
     await expect(page.getByText(film, { exact: true }).first()).toBeVisible()
-  // Knives Out's 29 stars over nine ballots.
+  // Knives Out's 17 stars from the four voters it serves best.
   await expect(
-    page.getByText('Best (or tied for best) for 4 voters · avg 3.22 stars'),
+    page.getByText('Best (or tied for best) for 4 voters · avg 4.25 stars'),
+  ).toBeVisible()
+  await expect(
+    page.getByText('Every voter gets an option they gave at least 3 stars.'),
   ).toBeVisible()
   // The recording cannot count again, so nothing offers to.
   await expect(page.getByLabel('Number of winners')).toHaveCount(0)

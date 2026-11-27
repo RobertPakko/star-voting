@@ -17,6 +17,10 @@ create or replace function pg_temp.best_for(c jsonb, p_name text) returns int la
   select (w ->> 'best_for')::int from jsonb_array_elements(c -> 'winners') w where w ->> 'name' = p_name
 $$;
 
+create or replace function pg_temp.best_for_score(c jsonb, p_name text) returns int language sql as $$
+  select (w ->> 'best_for_score')::int from jsonb_array_elements(c -> 'winners') w where w ->> 'name' = p_name
+$$;
+
 -- Two camps, each with a favourite, and one option everybody can live with.
 --
 --            A  B  C  D
@@ -98,6 +102,8 @@ begin
   perform tests.assert_eq('one option alone promises nothing', (c ->> 'single_floor')::int, 0);
   perform tests.assert_eq('voter 1 gave both winners 2, so counts for each',
     array[pg_temp.best_for(c, 'A'), pg_temp.best_for(c, 'B')], array[2, 2]);
+  perform tests.assert_eq('and each is given 2 by voter 1 and 5 by its camp',
+    array[pg_temp.best_for_score(c, 'A'), pg_temp.best_for_score(c, 'B')], array[7, 7]);
 end $$;
 
 -- Level on every voter, the stars settle it.
@@ -149,6 +155,10 @@ begin
   perform tests.assert_eq('everyone served 3 or more', (c ->> 'floor')::int, 3);
   perform tests.assert_eq('where tacos alone promises 1', (c ->> 'single_floor')::int, 1);
   perform tests.assert_eq('one friend on 3, five on 5', c -> 'served', '[0, 0, 0, 1, 0, 5]'::jsonb);
+  perform tests.assert_eq('pizza serves three friends 5 each',
+    array[pg_temp.best_for(c, 'pizza'), pg_temp.best_for_score(c, 'pizza')], array[3, 15]);
+  perform tests.assert_eq('sushi serves three friends 3, 5 and 5',
+    array[pg_temp.best_for(c, 'sushi'), pg_temp.best_for_score(c, 'sushi')], array[3, 13]);
 end $$;
 
 -- A ballot giving everything 0 is served 0 by every set, so it pulls the
@@ -166,6 +176,8 @@ begin
   perform tests.assert_eq('the camps still get their favourites', pg_temp.winners(c), array['A', 'B']);
   perform tests.assert_eq('the blank ballot is served nothing', c -> 'served', '[1, 0, 0, 0, 0, 4]'::jsonb);
   perform tests.assert_eq('and counts as a voter', (c ->> 'voter_count')::int, 5);
+  perform tests.assert_eq('but is served by no winner',
+    array[pg_temp.best_for(c, 'A'), pg_temp.best_for_score(c, 'A')], array[2, 10]);
 end $$;
 
 -- A question can ask for it, on a written list or a calendar, and must say

@@ -507,6 +507,8 @@ export interface ConsensusWinnersResult {
     total_score: number
     /** Voters who gave it the most stars of any winner (each, where several tie). */
     best_for: number
+    /** The stars those voters gave it: what each of them is served, summed. */
+    best_for_score?: number
   }[]
   /** How many were chosen: the number asked for, or every option if fewer. */
   winner_count: number

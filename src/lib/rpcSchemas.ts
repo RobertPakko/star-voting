@@ -315,6 +315,7 @@ export const consensusWinnersSchema = z.object({
       name: z.string(),
       total_score: z.number(),
       best_for: z.number(),
+      best_for_score: z.number().optional(),
     }),
   ),
   winner_count: z.number(),

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { ActionIcon, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Progress, Select, Stack, Text, Tooltip } from '@mantine/core'
 import { XIcon } from '@phosphor-icons/react'
 import { supabase } from '../lib/supabase'
 import { isSampleId, openPollRpc } from '../lib/samplePoll'
@@ -18,6 +18,8 @@ import { RemoveHint, RemovedOptions, type LeftOut } from './RemovedOptions'
 import { AddToCalendar } from './AddToCalendar'
 import { useLeftOut, useWinnerCount } from '../lib/useLeftOut'
 import { RankingSkeleton } from './Skeletons'
+import { useGrown } from '../lib/useGrown'
+import classes from './Results.module.css'
 
 /**
  * Consensus winners (or times), opened from the result's *More results* menu
@@ -198,6 +200,7 @@ export function ConsensusWinnersBody({
         >
           <Answer
             answer={answer}
+            calendar={results.calendar}
             h24={h24}
             removable={canRemove && !loading}
             onRemove={remove}
@@ -249,89 +252,108 @@ function WinnerCount({
   )
 }
 
-/** The winners, who each serves, and how well the worst-served voter does. */
+/**
+ * The winners, each with the voters it serves best and how well, and how well
+ * the worst-served voter does.
+ *
+ * **Each winner's average is over the voters it serves best**, not over
+ * everybody: the set is chosen so that every voter has one option in it they
+ * like, so an average over all voters makes every winner look disliked. Those
+ * averages are high by construction and can hide one voter served badly,
+ * which is the one thing this choice is built to prevent, so the floor is said
+ * in a sentence under the list.
+ *
+ * **Unnumbered**, unlike multiple winners: the set is chosen whole, and the
+ * best three need not include the best two, so no winner holds a place.
+ */
 function Answer({
   answer,
+  calendar,
   h24,
   removable,
   onRemove,
   eventFor,
 }: {
   answer: ConsensusWinnersResult
+  calendar: boolean
   h24: boolean
   removable: boolean
   onRemove: (option: LeftOut) => void
   eventFor?: (id: string) => MeetingEvent | null
 }) {
-  const { served } = answer
-  const levels = served
-    .map((voters, level) => ({ level, voters }))
-    .filter((row) => row.level > 0 && row.voters > 0)
-    .reverse()
+  const grown = useGrown()
 
   return (
     <>
-      <Stack component="ul" gap="xs" m={0} p={0} style={{ listStyle: 'none' }}>
-        {answer.winners.map((w) => {
+      <Stack component="ul" gap="sm" m={0} p={0} style={{ listStyle: 'none' }}>
+        {answer.winners.map((w, index) => {
           const name = formatWindow(w.name, h24)
           const event = eventFor ? eventFor(w.id) : null
+          // Missing only from a database a migration behind this bundle.
+          const average =
+            w.best_for > 0 && w.best_for_score !== undefined ? w.best_for_score / w.best_for : null
           return (
-            <Group component="li" key={w.id} gap="sm" wrap="nowrap" align="center">
-              <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
-                <Group gap={4} wrap="nowrap">
-                  <Text fw={600} style={{ overflowWrap: 'anywhere' }}>
-                    {name}
+            <li key={w.id}>
+              <Group gap="sm" wrap="nowrap" align="center">
+                <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
+                  <Group gap={4} wrap="nowrap">
+                    <Text fw={600} style={{ overflowWrap: 'anywhere' }}>
+                      {name}
+                    </Text>
+                    <OptionNote id={w.id} name={name} />
+                  </Group>
+                  <Text size="sm" c="dimmed">
+                    {w.best_for === 0
+                      ? 'Best for no voter'
+                      : `Best (or tied for best) for ${count(w.best_for, 'voter')}`}
+                    {average !== null && <> · avg {stars(average)}</>}
                   </Text>
-                  <OptionNote id={w.id} name={name} />
-                </Group>
-                <Text size="sm" c="dimmed">
-                  Best (or tied for best) for {count(w.best_for, 'voter')} · avg{' '}
-                  {stars(answer.voter_count ? w.total_score / answer.voter_count : 0)}
-                </Text>
-              </Stack>
-              {event && <AddToCalendar event={event} />}
-              {removable && (
-                <Tooltip label="Remove and count again">
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    size="sm"
-                    aria-label={`Remove ${name}`}
-                    onClick={() => onRemove({ id: w.id, name })}
-                  >
-                    <XIcon size={14} aria-hidden />
-                  </ActionIcon>
-                </Tooltip>
+                </Stack>
+                {event && <AddToCalendar event={event} />}
+                {removable && (
+                  <Tooltip label="Remove and count again">
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size="sm"
+                      aria-label={`Remove ${name}`}
+                      onClick={() => onRemove({ id: w.id, name })}
+                    >
+                      <XIcon size={14} aria-hidden />
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+              </Group>
+              {/* The average is already in words above. */}
+              {w.best_for_score !== undefined && (
+                <Progress
+                  aria-hidden
+                  mt={4}
+                  value={grown && average !== null ? (average / 5) * 100 : 0}
+                  classNames={{ root: classes.bar, section: classes.section }}
+                  style={{ '--row': index } as React.CSSProperties}
+                />
               )}
-            </Group>
+            </li>
           )
         })}
       </Stack>
 
-      {levels.length > 0 && (
-        <Stack gap={4}>
-          <Group gap="sm" wrap="nowrap">
-            <Text size="xs" c="dimmed" style={{ flex: 1 }}>
-              Best winner has
-            </Text>
-            <Text size="xs" c="dimmed">
-              Voters
-            </Text>
-          </Group>
-          <Stack component="ul" gap={4} m={0} p={0} style={{ listStyle: 'none' }}>
-            {levels.map(({ level, voters }) => (
-              <Group component="li" key={level} gap="sm" wrap="nowrap">
-                <Text size="sm" style={{ flex: 1 }}>
-                  {stars(level)}
-                </Text>
-                <Text size="sm" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {voters}
-                </Text>
-              </Group>
-            ))}
-          </Stack>
-        </Stack>
-      )}
+      <Text size="sm">{floorSentence(answer.served, calendar)}</Text>
     </>
   )
+}
+
+/**
+ * How well the worst-served voter does, in words: *Every voter gets an option
+ * they gave at least 3 stars*, or, where a voter starred nothing chosen, how
+ * many and how well everybody else does.
+ */
+function floorSentence(served: number[], calendar: boolean): string {
+  const thing = calendar ? 'a time' : 'an option'
+  const nothing = served[0] ?? 0
+  const lowest = served.findIndex((voters, level) => level > 0 && voters > 0)
+  if (nothing === 0) return `Every voter gets ${thing} they gave at least ${stars(lowest)}.`
+  const left = `${count(nothing, 'voter')} ${nothing === 1 ? 'gets' : 'get'} nothing they starred`
+  return lowest < 0 ? `${left}.` : `${left}; everyone else gets at least ${stars(lowest)}.`
 }
