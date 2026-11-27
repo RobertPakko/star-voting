@@ -56,10 +56,12 @@ import type { DailyWindow, PollSchedule } from '../lib/types'
 /** No year view. A daily poll gets the month alone. */
 const VIEWS: readonly ScheduleViewLevel[] = ['day', 'week', 'month']
 
-// The week grid names each day heading `<weekday label> <date>`; this makes a
-// screen reader say "Fill the whole day 2026-09-04".
-const LABELS = { weekday: 'Fill the whole day' }
-const READ_LABELS = { weekday: 'Weekday' }
+/**
+ * What pressing a week heading does, said to a screen reader after the
+ * heading's own name (its visible date, "Fri 4"). A description rather than
+ * the name, since a control's name must contain what it shows.
+ */
+const FILL_DAY_HINT = 'Fills the whole day'
 
 /**
  * What is drawn inside an event. `ink` overrides the chip text colour, which
@@ -302,7 +304,6 @@ export function PaintCalendar({
   const write = onPaint ?? (() => {})
   const strokeWith = brush ?? 0
   const mode = readOnly ? ('static' as const) : ('default' as const)
-  const labels = readOnly ? READ_LABELS : LABELS
   const days = daysOf(bounds)
   const daily = isDaily(schedule)
   const open = canPaint ?? ((key: GranuleKey) => bounds.has(key))
@@ -432,17 +433,19 @@ export function PaintCalendar({
   }, [reveal])
 
   // The library takes no per-heading props, so out-of-bounds week headings
-  // are greyed by a stylesheet keyed on their accessible names, scoped by
-  // `calendarId`.
+  // are greyed by a stylesheet that finds each by its place in the week
+  // (headings run from `inView.from`, one per day), scoped by `calendarId`.
   const calendarId = useId()
+  const hintId = useId()
   const greyedHeadings =
     showing === 'week'
-      ? daysBetween(inView.from, inView.to)
-          .filter((day) => !asks(day))
-          .map(
-            (day) =>
-              `[data-paint-calendar="${calendarId}"] [aria-label="${labels.weekday} ${day}"]`,
-          )
+      ? daysBetween(inView.from, inView.to).flatMap((day, index) =>
+          asks(day)
+            ? []
+            : [
+                `[data-paint-calendar="${calendarId}"] :nth-child(${index + 1} of .mantine-WeekView-weekViewDayLabel)`,
+              ],
+        )
       : []
   const adrift = days.length > 0 && (days[days.length - 1] < inView.from || days[0] > inView.to)
 
@@ -642,6 +645,11 @@ export function PaintCalendar({
               cursor: ${readOnly ? 'default' : 'not-allowed'};
             }`}</style>
             )}
+            {!readOnly && (
+              <span id={hintId} hidden>
+                {FILL_DAY_HINT}
+              </span>
+            )}
             <WeekView
               date={date}
               withHeader={false}
@@ -652,7 +660,9 @@ export function PaintCalendar({
               onTimeSlotClick={({ slotStart, slotEnd }) => paint(slotStart, slotEnd)}
               // With the header off, only the day heading fires this.
               onDateChange={fillDay}
-              labels={labels}
+              attributes={
+                readOnly ? undefined : { weekViewDayLabel: { 'aria-describedby': hintId } }
+              }
               styles={{
                 ...STICKY_TIMES,
                 weekViewSlotLabels: { ...STICKY_TIMES.weekViewSlotLabels, ...timeColumn },

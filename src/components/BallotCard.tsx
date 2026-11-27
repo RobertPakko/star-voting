@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { Divider, Text } from '@mantine/core'
+import { Divider, Rating, Text } from '@mantine/core'
 import { useBallotOrder } from '../lib/ballotOrder'
 import {
   clearBallotDraft,
@@ -9,7 +9,6 @@ import {
 } from '../lib/ballotDraft'
 import { BallotFrame, type BallotScore } from './BallotFrame'
 import { OptionDescription } from './OptionDescription'
-import { StarRating } from './StarRating'
 import type { PollOption } from '../lib/types'
 import classes from './BallotCard.module.css'
 
@@ -113,8 +112,12 @@ export function BallotCard({
               {option.description && <OptionDescription description={option.description} />}
             </div>
             <div className={classes.stars}>
-              <StarRating
-                label={`Score for ${option.name}`}
+              <Rating
+                role="radiogroup"
+                aria-label={`Score for ${option.name}`}
+                size="md"
+                allowClear
+                getSymbolLabel={starsLabel}
                 value={values[option.id] ?? 0}
                 onChange={(v) => setScore(option.id, v)}
                 onPointerDown={onScorePointerDown}
@@ -126,6 +129,15 @@ export function BallotCard({
       ))}
     </BallotFrame>
   )
+}
+
+/**
+ * Each star's name to a screen reader, and what the browser suite finds it by.
+ * `Rating` also draws a hidden radio for 0, which is a real score here:
+ * pressing the star already picked returns to it (`allowClear`).
+ */
+function starsLabel(stars: number) {
+  return `${stars} ${stars === 1 ? 'star' : 'stars'}`
 }
 
 /**

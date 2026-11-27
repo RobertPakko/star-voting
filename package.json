@@ -17,12 +17,12 @@
     "screenshots": "playwright test -c playwright.screenshots.config.ts"
   },
   "dependencies": {
-    "@mantine/charts": "^9.5.2",
-    "@mantine/core": "^9.5.2",
-    "@mantine/dates": "^9.5.2",
-    "@mantine/hooks": "^9.5.2",
-    "@mantine/notifications": "^9.5.2",
-    "@mantine/schedule": "^9.5.2",
+    "@mantine/charts": "^9.8.2",
+    "@mantine/core": "^9.8.2",
+    "@mantine/dates": "^9.8.2",
+    "@mantine/hooks": "^9.8.2",
+    "@mantine/notifications": "^9.8.2",
+    "@mantine/schedule": "^9.8.2",
     "@phosphor-icons/react": "^2.1.10",
     "@supabase/supabase-js": "^2.112.3",
     "dayjs": "^1.11.23",

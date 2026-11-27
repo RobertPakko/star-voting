@@ -858,8 +858,12 @@ view does not declare down to a `div`), under a row built from the library's
 `ScheduleHeader` pieces: previous, the range, next, and a view switcher. With
 the library's header off, the day heading is the only caller of `onDateChange`
 in the week grid, so `onDateChange={fillDay}` has one meaning.
-`labels={{ weekday: 'Fill the whole day' }}` gives the heading that accessible
-name. Today and the current-time line are off (the grid is on the poll's
+A heading is named by its visible date (*Fri 4*), and on the painting screens
+every heading is described by one hidden *Fills the whole day*
+(`aria-describedby`, through the `attributes` prop): the name must contain
+what the button shows. The library takes no per-heading props, so a heading
+outside the poll is greyed by a stylesheet that finds it by its place in the
+week (`:nth-child(n of …)` on `weekViewDayLabel`). Today and the current-time line are off (the grid is on the poll's
 clock, not the reader's). The library's `todayControl` and `viewSelect` classes
 are not used: they hide below 600px.
 
@@ -1243,9 +1247,8 @@ hidden *(answered)* or *(not answered)*, and the open one is `aria-current`.
 ## Motion
 
 **An animation has to answer a question the reader would otherwise have to
-work out.** A star draining to zero says a score was cleared rather than a tap
-missed; a bar growing makes the comparison happen on screen; a page fading in
-says the last one was left. Anything merely pleasant is out, with the narrow
+work out.** A bar growing makes the comparison happen on screen; a page
+fading in says the last one was left. Anything merely pleasant is out, with the narrow
 exception under [Smaller movements](#smaller-movements).
 
 The scale is five durations and one curve on `:root` in `src/index.css`:
@@ -1268,11 +1271,8 @@ wherever motion is started from JavaScript.
 Rules learned the hard way:
 
 - **A control must never make the reader wait to see what they just did.**
-  Stars fill instantly; only emptying is swept, left to right, so the first
-  star answers on the frame of the press.
-- **A transition takes its delay from the state it is arriving at**, so the
-  sweep delays hang off `.star` and `.star[data-filled]` rather than a
-  direction on the group (`StarRating.module.css`).
+  Whatever a press changes is drawn on the frame of the press; any movement
+  comes after it, never before.
 - **`Reveal` is a box, and a box inside a `Stack` is spaced as one item.**
   Wrap one element, never several.
 - **Mounting again is not being different.** A crossing between questions
@@ -2990,15 +2990,21 @@ editor in typed order, a calendar chronologically.
 
 ### Scoring an option
 
-The stars are `src/components/StarRating.tsx`, not Mantine's `Rating`.
-Mantine sets the score on `touchstart` from the finger's x coordinate, so a
-finger landing on a row to **scroll** scores it, and its synthesised click can
-apply the tap twice (clearing it). Ours is a button per score on one event
-path (`click`): a swipe scrolls and changes nothing. The buttons are padded
-past the 20px star, and the group is a radio group (one tab stop, arrow keys).
+The stars are Mantine's `Rating` (`BallotCard`), at size `md` with
+`allowClear`. **It needs `@mantine/core` 9.6.3 or later**: before that it set
+the score on `touchstart`, so a finger landing on a row to scroll scored it,
+and the click the browser synthesises after a tap could apply it a second
+time. From 9.6.3 a touch commits on `touchend`, and is dropped if it moves
+more than 10px or the browser cancels it. Neither shows up in a desktop
+browser's device emulator, so check a change here on a real phone.
 
 0 is a real score; pressing the star already picked returns to it, which the
-line above the options says.
+line above the options says. The root is given `role="radiogroup"` and the
+option's name, and each star `getSymbolLabel`'s *N stars*, which is what the
+browser suite finds it by. A test scores with the keyboard (`pressStar` in
+`e2e/fixtures.ts`: focus the radio, press Space), not a click, because the
+radios are hidden at zero size and, on a row at 0, the hidden 0's label lies
+over the first star until a pointer hovers the row.
 
 ### What a form checks before it sends
 

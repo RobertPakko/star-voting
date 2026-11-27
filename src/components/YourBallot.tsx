@@ -236,9 +236,9 @@ function BallotRows({
  * card exists to hand back the ballot they filled in, and a column of digits
  * is a different object from the one they remember.
  *
- * Not `StarRating` with its handlers stubbed out. That control is five buttons
- * in a radio group, and a score nobody can change must not offer a tab stop, a
- * cursor or an arrow key that moves nothing. So a screen reader is given the
+ * Not the ballot's `Rating` made read-only, which names no score to a screen
+ * reader. A score nobody can change must not offer a tab stop, a cursor or an
+ * arrow key that moves nothing, but it still has to say what it is. So a screen reader is given the
  * number instead, on the group -- the one place five repeated icons would be
  * worse than saying it.
  */

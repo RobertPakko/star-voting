@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
 /**
@@ -90,4 +90,30 @@ export async function setColorScheme(page: Page, scheme: 'light' | 'dark') {
       // A page that refuses storage still follows the emulated media query.
     }
   }, scheme)
+}
+
+/**
+ * One star's radio in a ballot row, found by the name a screen reader hears.
+ */
+export function starRadio(group: Locator, stars: number) {
+  return group.getByRole('radio', {
+    name: `${stars} ${stars === 1 ? 'star' : 'stars'}`,
+    exact: true,
+  })
+}
+
+/**
+ * Score a row, the keyboard way: focus the star's radio and press Space,
+ * which `Rating` takes as choosing it.
+ *
+ * Not a click. Mantine hides the radios at zero size, so Playwright will not
+ * click one, and the star's label is no better: while a row's score is 0,
+ * `Rating` stacks the hidden 0's label over the first star until a pointer
+ * hovers the row. A reader's mouse always does, but Playwright checks what is
+ * under the point before it moves there, and scrolls the row on each retry,
+ * so the hover never settles.
+ */
+export async function pressStar(group: Locator, stars: number) {
+  await starRadio(group, stars).focus()
+  await group.page().keyboard.press('Space')
 }

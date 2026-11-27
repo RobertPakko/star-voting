@@ -1,4 +1,5 @@
 import { test, type Page } from '@playwright/test'
+import { pressStar } from './fixtures'
 
 /**
  * The pictures the web app manifest offers an install dialog: `npm run
@@ -30,11 +31,7 @@ async function scoreSome(page: Page) {
   const scores = [5, 3, 4, 1, 4]
   const groups = page.getByRole('radiogroup')
   for (let i = 0; i < scores.length; i++) {
-    const stars = scores[i]
-    await groups
-      .nth(i)
-      .getByRole('radio', { name: `${stars} ${stars === 1 ? 'star' : 'stars'}`, exact: true })
-      .click()
+    await pressStar(groups.nth(i), scores[i])
   }
 }
 
@@ -53,9 +50,9 @@ test.describe('phone', () => {
     await page.getByLabel('Your name').fill('Sam')
     // Friday evening whole, at the brush's default of 5; then the 3 brush
     // over Saturday, so the picture shows the ramp rather than one colour.
-    await page.getByRole('button', { name: /Fill the whole day 2026-02-20/ }).click()
+    await page.getByRole('button', { name: 'Fri 20', exact: true }).click()
     await page.getByText('3', { exact: true }).click()
-    await page.getByRole('button', { name: /Fill the whole day 2026-02-21/ }).click()
+    await page.getByRole('button', { name: 'Sat 21', exact: true }).click()
     // The calendar at the top of the screen (under the 60px header), with the
     // line that says where the poll is held above it.
     await page.getByText(/All times are/).evaluate((el) => {

@@ -140,14 +140,12 @@ function PollHeadingShape({ compact = false, title }: { compact?: boolean; title
   )
 }
 
-/** StarRating: five 20px stars in buttons padded 6px by 3px. */
+/** The ballot's `Rating` at size `md`: five 20px stars, edge to edge. */
 function StarsShape() {
   return (
     <Group gap={0} wrap="nowrap" style={{ flex: 'none' }}>
       {Array.from({ length: 5 }, (_, i) => (
-        <Box key={i} py={6} px={3}>
-          <Skeleton height={20} width={20} radius="sm" />
-        </Box>
+        <Skeleton key={i} height={20} width={20} radius="sm" />
       ))}
     </Group>
   )

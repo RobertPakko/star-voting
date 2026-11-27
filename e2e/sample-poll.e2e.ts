@@ -1,4 +1,4 @@
-import { test, expect, expectAccessible, setColorScheme } from './fixtures'
+import { test, expect, expectAccessible, pressStar, setColorScheme, starRadio } from './fixtures'
 import type { Page } from '@playwright/test'
 
 /**
@@ -19,11 +19,7 @@ async function scoreAll(page: Page) {
   const count = await groups.count()
   expect(count).toBeGreaterThan(1)
   for (let i = 0; i < count; i++) {
-    const stars = Math.max(1, 5 - i)
-    await groups
-      .nth(i)
-      .getByRole('radio', { name: `${stars} ${stars === 1 ? 'star' : 'stars'}`, exact: true })
-      .click()
+    await pressStar(groups.nth(i), Math.max(1, 5 - i))
   }
 }
 
@@ -56,10 +52,7 @@ test('a voter can answer every question and is taken to the result', async ({ pa
 
   // The calendar. Untouched is a real answer — every time a 0 — so the ballot
   // goes in as it stands; filling one day is enough to show the brush works.
-  await page
-    .getByRole('button', { name: /Fill the whole day/ })
-    .first()
-    .click()
+  await page.getByRole('button', { name: 'Fri 20', exact: true }).click()
   await page.getByRole('button', { name: 'Submit vote' }).click()
 
   // The sample's last ballot leads to the same poll after it was decided.
@@ -79,7 +72,7 @@ test('a vote can be changed before the results are out', async ({ page }) => {
   await expect(page.getByText('Your vote is in')).toBeVisible()
   await page.getByRole('button', { name: 'Edit vote' }).click()
   const first = page.getByRole('radiogroup', { name: /^Score for / }).first()
-  await first.getByRole('radio', { name: '2 stars', exact: true }).click()
+  await pressStar(first, 2)
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Your vote is in')).toBeVisible()
   // A revision does not move anybody on.
@@ -109,8 +102,8 @@ test('the questions can be walked with the strip', async ({ page }) => {
 test('a ballot left half done is there to come back to', async ({ page }) => {
   await page.goto('#/sample-movie')
   const first = page.getByRole('radiogroup', { name: /^Score for / }).first()
-  const fourStars = first.getByRole('radio', { name: '4 stars', exact: true })
-  await fourStars.click()
+  const fourStars = starRadio(first, 4)
+  await pressStar(first, 4)
   await expect(fourStars).toBeChecked()
 
   // Walking to another question unmounts this ballot; its scores come back
