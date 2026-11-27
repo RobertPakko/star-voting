@@ -1,4 +1,4 @@
-import { Autocomplete, Divider, TextInput } from '@mantine/core'
+import { Autocomplete, Divider, Select, TextInput } from '@mantine/core'
 import { VOTER_NAME_MAX } from '../lib/limits'
 import type { VoterName } from '../lib/voterName'
 
@@ -12,6 +12,7 @@ export function VoterNameField({
   disabled,
   value,
   suggestions,
+  listed,
 }: {
   name: VoterName
   /** Once the answer is in; Edit vote enables it again. */
@@ -24,7 +25,41 @@ export function VoterNameField({
    * name is a newcomer's, so the box still takes one typed in.
    */
   suggestions?: string[]
+  /**
+   * The suggestions are the only names that may vote (weighted voters), so
+   * the box is a list to pick from rather than one to type in. Matched to
+   * what is held ignoring case, since that is how the database claims a name.
+   */
+  listed?: boolean
 }) {
+  if (suggestions && listed && !disabled) {
+    const picked = suggestions.find((n) => n.toLowerCase() === name.value.trim().toLowerCase())
+    return (
+      <>
+        <Select
+          ref={name.ref}
+          label="Your name"
+          description={
+            suggestions.length > 0
+              ? 'Pick your name from the list.'
+              : 'Everybody on the list has voted.'
+          }
+          placeholder="Pick your name"
+          data={suggestions}
+          value={picked ?? null}
+          onChange={(v) => {
+            name.onChange(v ?? '')
+            name.blur()
+          }}
+          error={name.error}
+          searchable
+          required
+        />
+        <Divider />
+      </>
+    )
+  }
+
   if (suggestions && !disabled) {
     return (
       <>

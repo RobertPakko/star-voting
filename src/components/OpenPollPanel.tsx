@@ -223,6 +223,7 @@ export function OpenPollPanel({
             options={view.options}
             voterName={needsName ? voterName : undefined}
             carried={view.sequential ? (view.carried_names ?? []) : undefined}
+            listed={view.weighs_voters}
             isCreator={isCreator}
             onVoted={onFirstVote ?? onChanged}
             questionStrip={questionStrip}
@@ -294,7 +295,14 @@ function Voted({
         options={view.options}
         initial={revising}
         voterName={voterName}
-        carried={view.sequential ? (view.carried_names ?? []) : undefined}
+        carried={
+          view.sequential
+            ? // The ballot's own name is claimed, so not among the names still
+              // to vote; a voter keeping their name must be able to pick it.
+              [...(view.your_name ? [view.your_name] : []), ...(view.carried_names ?? [])]
+            : undefined
+        }
+        listed={view.weighs_voters}
         isCreator={isCreator}
         onVoted={() => {
           setRevising(null)
@@ -348,6 +356,7 @@ function OpenBallot({
   options,
   voterName,
   carried,
+  listed,
   isCreator,
   initial,
   onVoted,
@@ -366,6 +375,8 @@ function OpenBallot({
    * (`open_poll_revise`).
    */
   carried?: string[]
+  /** Only the `carried` names may vote (weighted voters): a list to pick from. */
+  listed?: boolean
   isCreator: boolean
   /** The scores already on this ballot; absent when casting one. */
   initial?: Record<string, number>
@@ -388,7 +399,15 @@ function OpenBallot({
   }
 
   function checkName() {
-    return !voterName || voterName.check('Enter your name so the group can see who has voted.')
+    return (
+      !voterName ||
+      voterName.check(
+        'Enter your name so the group can see who has voted.',
+        listed && carried
+          ? { names: carried, complaint: 'Pick your name from the list of voters.' }
+          : undefined,
+      )
+    )
   }
 
   async function send(scores: BallotScore[]) {
@@ -411,7 +430,9 @@ function OpenBallot({
     if (error) throw new Error(error.message)
   }
 
-  const nameField = voterName && <VoterNameField name={voterName} suggestions={carried} />
+  const nameField = voterName && (
+    <VoterNameField name={voterName} suggestions={carried} listed={listed} />
+  )
 
   if (poll.schedule) {
     return (

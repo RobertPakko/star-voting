@@ -2593,6 +2593,25 @@ of the two it shows is not decided until then.
 - **Renaming announces itself** on every question's topic; an unchanged name
   sends nothing.
 
+### Suggesting invitees
+
+The create form's invite list suggests addresses its creator has invited
+before, each with the name it last went by, and on a phone that has one
+offers **From contacts** (the Contact Picker API). Both are in
+[`lib/inviteeSuggestions.ts`](src/lib/inviteeSuggestions.ts).
+
+- **Only the creator's own polls are read** (`recent_invitees`). Whom
+  somebody else invited is theirs, even where the reader was on the same
+  list. The reader's own address is left out; *Include me* covers it.
+  `67_suggested_invitees` holds both.
+- **The name is the latest poll's that gave one**, the invitee's own over
+  the creator's. A suggestion is found by name or address (the label holds
+  both, which is what the filter searches) and adds the address alone.
+- **Nothing is stored for it**: the suggestions are derived from
+  `invited_voters`, so they fade as their polls are purged at six months.
+- **Known names fill `VoterNamesModal`'s empty boxes**, a picked contact's
+  over a past poll's. What is already typed stands.
+
 ### Whether ballots are published
 
 - **Not published** (the default) — results are an aggregate tally only.
@@ -4187,6 +4206,10 @@ co-op. `/variants` explains it; `66_weighted_voters` holds the rules below.
   and `invite_voter` takes one for anybody added later; `uninvite_voter`
   takes the row with them. On an open poll a stolen name is caught by the
   voter it belongs to, who finds it taken.
+- **So the name box is a list to pick from** (a searchable `Select`, on
+  `weighs_voters` from `open_poll_view`), where a sequence's is a box to
+  type in. Changing a vote offers the ballot's own name too, since a claimed
+  name is not among those still to vote.
 - **Voters and ballots are always shown.** Unlike a sequence, *neither* is
   not on offer: a creator choosing weights freely (1, 10, 100) could read
   private ballots off the totals, and on a poll hiding its voters the refusal

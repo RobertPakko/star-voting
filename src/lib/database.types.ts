@@ -852,6 +852,7 @@ export type Database = {
       poll_tally: { Args: { p_poll_id: string }; Returns: Json }
       poll_winner_name: { Args: { p_poll_id: string }; Returns: string }
       purge_old_polls: { Args: never; Returns: number }
+      recent_invitees: { Args: never; Returns: Json }
       remove_polls: { Args: { p_poll_ids: string[] }; Returns: number }
       removed_poll_count: { Args: never; Returns: number }
       replace_scores: {

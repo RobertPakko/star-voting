@@ -331,6 +331,22 @@ export interface OpenPollView {
    * question is not sequential or hides who voted.
    */
   carried_names?: string[] | null
+  /**
+   * Whether the question gives its voters weights, so only the names in
+   * `carried_names` may vote and the name box is a list to pick from.
+   * Optional until 0118 has landed everywhere.
+   */
+  weighs_voters?: boolean
+}
+
+/**
+ * An address the reader has invited before, on a poll they made, with the
+ * name it was last shown under (null where no poll named it). From
+ * `recent_invitees`, newest first.
+ */
+export interface RecentInvitee {
+  email: string
+  name: string | null
 }
 
 /** One option's score, from `get_poll_scores` / `open_poll_scores` (*All scores*). */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { CopyIcon, InfoIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
+import { AddressBookIcon, CopyIcon, InfoIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ActionIcon,
@@ -60,6 +60,12 @@ import {
 import { carriedFrom } from '../lib/sequel'
 import { CarriedVoters } from '../components/CarriedVoters'
 import { VoterNamesModal } from '../components/VoterNamesModal'
+import {
+  canPickContacts,
+  pickContacts,
+  useRecentInvitees,
+  withKnownNames,
+} from '../lib/inviteeSuggestions'
 import {
   blankCarried,
   blankOption,
@@ -197,6 +203,33 @@ export function CreatePoll() {
 
   const myEmail = session?.user.email?.toLowerCase() ?? ''
   const isOpen = mode === 'open'
+
+  // Suggestions for the invite list (see inviteeSuggestions.ts), and the names
+  // they carry, which VoterNamesModal starts from. A contact picked from the
+  // device names its address over what a past poll called it.
+  const recentInvitees = useRecentInvitees(Boolean(session) && !anonymous)
+  const [contactNames, setContactNames] = useState<Map<string, string>>(() => new Map())
+  const knownNames = new Map<string, string>()
+  for (const { email, name } of recentInvitees) if (name) knownNames.set(email, name)
+  for (const [email, name] of contactNames) knownNames.set(email, name)
+  const inviteeOptions = recentInvitees.map(({ email, name }) => ({
+    value: email,
+    label: name ? `${name} ${email}` : email,
+  }))
+
+  async function addFromContacts() {
+    const picked = (await pickContacts()).filter(({ email }) => email !== myEmail)
+    if (picked.length === 0) return
+    setEmails((current) => {
+      const have = new Set(current.map((e) => e.trim().toLowerCase()))
+      return [...current, ...picked.map(({ email }) => email).filter((e) => !have.has(e))]
+    })
+    setContactNames((current) => {
+      const next = new Map(current)
+      for (const { email, name } of picked) if (name) next.set(email, name)
+      return next
+    })
+  }
   // A sequential question shows who voted and the ballots, or neither: a
   // ballot's weight on an anonymous sheet would say whose it is. So while any
   // question is sequential the two settings are one switch.
@@ -732,6 +765,7 @@ export function CreatePoll() {
     // Shown by address or by name: the creator decides here, once the form is
     // otherwise sound, so the list being named is the one being sent.
     if (!isOpen && votersShown && naming === undefined) {
+      setInviteeNames((names) => withKnownNames(names, invitedList ?? [], knownNames))
       setNamingOpen(true)
       return
     }
@@ -1345,12 +1379,43 @@ export function CreatePoll() {
                   value={emails}
                   onChange={setEmails}
                   error={shown.emails}
+                  // Past invitees, found by name or address. The value is the
+                  // address alone, so the pill shows what is sent; the name
+                  // rides in the label, which is what the filter searches.
+                  data={inviteeOptions}
+                  limit={8}
+                  selectFirstOptionOnChange
+                  renderOption={({ option }) => {
+                    const name = knownNames.get(option.value)
+                    return name ? (
+                      <Text size="sm" span>
+                        {name}{' '}
+                        <Text size="sm" c="dimmed" span>
+                          {option.value}
+                        </Text>
+                      </Text>
+                    ) : (
+                      option.value
+                    )
+                  }}
                 />
-                <Checkbox
-                  label={`Include me as a voter (${myEmail})`}
-                  checked={includeSelf}
-                  onChange={(e) => setIncludeSelf(e.currentTarget.checked)}
-                />
+                <Group justify="space-between" gap="xs">
+                  <Checkbox
+                    label={`Include me as a voter (${myEmail})`}
+                    checked={includeSelf}
+                    onChange={(e) => setIncludeSelf(e.currentTarget.checked)}
+                  />
+                  {canPickContacts && (
+                    <Button
+                      variant="default"
+                      size="xs"
+                      leftSection={<AddressBookIcon size={14} aria-hidden />}
+                      onClick={() => void addFromContacts()}
+                    >
+                      From contacts
+                    </Button>
+                  )}
+                </Group>
               </>
             )}
           </Stack>

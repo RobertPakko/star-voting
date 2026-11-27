@@ -90,8 +90,12 @@ export type VoterName = {
    * sent. False, with the complaint on the box and the cursor in it, when
    * there is no name to send. The wording is the caller's because only the
    * card knows what it is about to do with it.
+   *
+   * `among`, where the poll takes only the names it lists (weighted voters),
+   * also refuses a name that is not one of them, ignoring case, with its own
+   * complaint.
    */
-  check: (complaint: string) => boolean
+  check: (complaint: string, among?: { names: string[]; complaint: string }) => boolean
   /**
    * Puts a name in the box without remembering it: the name an invite poll
    * already holds for this reader. Stable across renders.
@@ -136,10 +140,12 @@ export function useVoterName(question: string | undefined): VoterName {
       rememberVoterName(next)
     },
     seed,
-    check(complaint) {
+    check(complaint, among) {
       setError(null)
-      if (value.trim()) return true
-      setError(complaint)
+      const name = value.trim()
+      const listed = !among || among.names.some((n) => n.toLowerCase() === name.toLowerCase())
+      if (name && listed) return true
+      setError(name && among ? among.complaint : complaint)
       ref.current?.focus()
       return false
     },

@@ -20,6 +20,7 @@ import type {
   PollResults,
   PollStatus,
   RankingEntry,
+  RecentInvitee,
 } from './types'
 
 /**
@@ -218,7 +219,12 @@ export const openPollViewSchema = z.object({
   confirmations: z.array(z.string()).nullable(),
   sequential: z.boolean().optional(),
   carried_names: z.array(z.string()).nullable().optional(),
+  weighs_voters: z.boolean().optional(),
 }) satisfies z.ZodType<OpenPollView>
+
+export const recentInviteesSchema = z.array(
+  z.object({ email: z.string(), name: z.string().nullable() }),
+) satisfies z.ZodType<RecentInvitee[]>
 
 const tiebreakEntry = z.object({
   id: z.string(),
