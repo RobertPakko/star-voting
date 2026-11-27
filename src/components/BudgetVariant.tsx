@@ -246,14 +246,12 @@ export function BudgetBody({
   return (
     <Stack gap="md">
       {!sample && !editing && (
-        <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
-          <RemoveHint />
+        <Group justify="flex-end">
           <Button
             variant="default"
             size="compact-sm"
             leftSection={<PencilSimpleIcon size={14} aria-hidden />}
             onClick={() => setEditing(true)}
-            style={{ flexShrink: 0 }}
           >
             Edit costs
           </Button>
@@ -351,6 +349,8 @@ export function BudgetBody({
           )}
         </Stack>
       )}
+
+      {!sample && !editing && <RemoveHint />}
     </Stack>
   )
 }

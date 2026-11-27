@@ -8,7 +8,8 @@ export interface LeftOut {
 }
 
 /**
- * The line over every count a reader can take options out of. One sentence
+ * The line at the foot of every count a reader can take options out of: a
+ * detail beside the answer, so it comes after it. One sentence
  * for all of them, so the same act is described the same way in each modal.
  */
 export function RemoveHint() {

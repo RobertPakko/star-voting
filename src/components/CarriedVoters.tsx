@@ -44,18 +44,22 @@ export function CarriedVoters({
     onChange(rows.map((row, i) => (i === index ? { ...row, ...edit } : row)))
 
   return (
-    <Stack gap={4}>
-      <Text size="sm" fw={500}>
-        Earlier voters
-      </Text>
-      <Text size="xs" c="dimmed">
-        {isOpen
-          ? 'Provide the stars each voter gave to previous winners so their ballot can be reweighted.'
-          : 'Provide the stars each invitee gave to previous winners so their ballot can be reweighted. Leave it empty for anyone new, who counts at the average weight.'}{' '}
-        <Anchor component={Link} to="/choices?section=sequential-polls" target="_blank" inherit>
-          How this works
-        </Anchor>
-      </Text>
+    // Rows spaced as the option rows below them are; the heading and its
+    // caption kept together, as a field's label and description are.
+    <Stack gap="xs">
+      <Stack gap={4}>
+        <Text size="sm" fw={500}>
+          Earlier voters
+        </Text>
+        <Text size="xs" c="dimmed">
+          {isOpen
+            ? 'Provide the stars each voter gave to previous winners so their ballot can be reweighted.'
+            : 'Provide the stars each invitee gave to previous winners so their ballot can be reweighted. Leave it empty for anyone new, who counts at the average weight.'}{' '}
+          <Anchor component={Link} to="/choices?section=sequential-polls" target="_blank" inherit>
+            How this works
+          </Anchor>
+        </Text>
+      </Stack>
 
       {/* Column headings, since the boxes in each row are unlabelled to the
           eye; each box carries its own name for a screen reader. */}

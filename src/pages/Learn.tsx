@@ -299,13 +299,31 @@ export function AllChoices() {
   const percent = percentagesOf(shares)
   const given = assignmentOf(DINNER, SERVINGS)
   const alike = groupsOf(DINNER, 2, true)
-  const mixed = groupsOf(DINNER, 2, false)
 
   // The guide's *Read about it*: open the choice's section and bring it up.
+  // A folded section unfolds over a transition, and until it has, the page
+  // may be too short to bring a section near its foot to the top, so the
+  // scroll waits for the panel to finish (or a moment, under reduced motion,
+  // where nothing transitions).
   function readAbout(choice: ChoiceKind) {
     const id = CHOICE_NAMES[choice].section
+    const folded = !open.includes(id)
     setOpen((was) => (was.includes(id) ? was : [...was, id]))
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView())
+    requestAnimationFrame(() => {
+      const target = document.getElementById(id)
+      if (!target) return
+      if (!folded) return target.scrollIntoView()
+      const done = () => {
+        target.removeEventListener('transitionend', onEnd)
+        clearTimeout(fallback)
+        target.scrollIntoView()
+      }
+      const onEnd = (event: TransitionEvent) => {
+        if (event.propertyName === 'height') done()
+      }
+      target.addEventListener('transitionend', onEnd)
+      const fallback = setTimeout(done, 400)
+    })
   }
 
   // The sections that became variants, for links already shared.
@@ -2143,17 +2161,7 @@ function groupRows(ratings: Ratings, groups: number[]): Row[] {
   ]
 }
 
-/** Each group's voters as the page names them ("friends 1, 4 and 6"), groups joined by "and". */
-function groupNames(groups: number[]): string {
-  const tables = [...new Set(groups)].sort((a, b) => a - b)
-  const names = tables.map((t) => {
-    const friends = groups.flatMap((g, voter) => (g === t ? [voter + 1] : []))
-    return `friends ${friends.slice(0, -1).join(', ')} and ${friends.at(-1)}`
-  })
-  return `${names.slice(0, -1).join(', ')} at one table and ${names.at(-1)} at the other`
-}
-
-/** The ratings, with each voter's own option circled and each option's places filled. */
+/** Each group's voters as the page names ton circled and each option's places filled. */
 function givenRows(
   ratings: Ratings,
   places: Record<string, number>,

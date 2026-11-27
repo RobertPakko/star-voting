@@ -187,8 +187,6 @@ export function FractionalWinnersBody({
 
   return (
     <Stack gap="md">
-      {!sample && <RemoveHint />}
-
       <RemovedOptions leftOut={leftOut} onRestore={restore} onRestoreAll={() => onLeftOut([])} />
 
       {error && (
@@ -221,6 +219,8 @@ export function FractionalWinnersBody({
           one to let the next in.
         </Text>
       )}
+
+      {!sample && <RemoveHint />}
     </Stack>
   )
 }

@@ -161,8 +161,6 @@ export function MultipleWinnersBody({
 
   return (
     <Stack gap="md">
-      {!sample && <RemoveHint />}
-
       {counted && (
         <ChoiceCount
           label={choiceNumberLabel('multiple', results.calendar)}
@@ -209,6 +207,8 @@ export function MultipleWinnersBody({
           {count(remaining - placed, 'more option')} not placed.
         </Text>
       )}
+
+      {!sample && <RemoveHint />}
     </Stack>
   )
 }

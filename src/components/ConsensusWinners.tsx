@@ -168,8 +168,6 @@ export function ConsensusWinnersBody({
 
   return (
     <Stack gap="md">
-      {!sample && <RemoveHint />}
-
       {!sample && (
         <WinnerCount
           label={choiceNumberLabel('consensus_winners', results.calendar)}
@@ -207,6 +205,8 @@ export function ConsensusWinnersBody({
           />
         </Stack>
       )}
+
+      {!sample && <RemoveHint />}
     </Stack>
   )
 }

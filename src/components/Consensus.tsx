@@ -154,8 +154,6 @@ export function ConsensusBody({
 
   return (
     <Stack gap="md">
-      {!sample && <RemoveHint />}
-
       <RemovedOptions leftOut={leftOut} onRestore={restore} onRestoreAll={() => onLeftOut([])} />
 
       {error && (
@@ -189,6 +187,8 @@ export function ConsensusBody({
           />
         </Stack>
       )}
+
+      {!sample && <RemoveHint />}
     </Stack>
   )
 }

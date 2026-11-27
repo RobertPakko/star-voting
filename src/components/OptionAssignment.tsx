@@ -199,14 +199,12 @@ export function OptionAssignmentBody({
   return (
     <Stack gap="md">
       {canRecount && !editing && (
-        <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
-          <RemoveHint />
+        <Group justify="flex-end">
           <Button
             variant="default"
             size="compact-sm"
             leftSection={<PencilSimpleIcon size={14} aria-hidden />}
             onClick={() => setEditing(true)}
-            style={{ flexShrink: 0 }}
           >
             Edit capacity
           </Button>
@@ -318,6 +316,8 @@ export function OptionAssignmentBody({
           )}
         </Stack>
       )}
+
+      {canRecount && !editing && <RemoveHint />}
     </Stack>
   )
 }
