@@ -89,8 +89,8 @@ CREATE TABLE IF NOT EXISTS "public"."polls" (
     "reminder_sent_at" timestamp with time zone,
     "results_announced_at" timestamp with time zone,
     "kind_value" numeric,
-    CONSTRAINT "polls_kind_ck" CHECK (("kind" = ANY (ARRAY['option'::"text", 'ranking'::"text", 'multiple'::"text", 'fractional'::"text", 'consensus'::"text", 'budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text", 'consensus_winners'::"text"]))),
-    CONSTRAINT "polls_kind_value_ck" CHECK ((("kind_value" IS NULL) OR (("kind_value" = "trunc"("kind_value")) AND ((("kind" = ANY (ARRAY['ranking'::"text", 'multiple'::"text", 'consensus_winners'::"text"])) AND ("kind_value" >= (2)::numeric)) OR (("kind" = ANY (ARRAY['budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text"])) AND ("kind_value" >= (1)::numeric)))))),
+    CONSTRAINT "polls_kind_ck" CHECK (("kind" = ANY (ARRAY['option'::"text", 'ranking'::"text", 'multiple'::"text", 'fractional'::"text", 'consensus'::"text", 'budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text", 'consensus_winners'::"text", 'groups'::"text", 'mixed_groups'::"text"]))),
+    CONSTRAINT "polls_kind_value_ck" CHECK ((("kind_value" IS NULL) OR (("kind_value" = "trunc"("kind_value")) AND ((("kind" = ANY (ARRAY['ranking'::"text", 'multiple'::"text", 'consensus_winners'::"text", 'groups'::"text", 'mixed_groups'::"text"])) AND ("kind_value" >= (2)::numeric)) OR (("kind" = ANY (ARRAY['budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text"])) AND ("kind_value" >= (1)::numeric)))))),
     CONSTRAINT "polls_mode_ck" CHECK (("mode" = ANY (ARRAY['invite'::"text", 'open'::"text"]))),
     CONSTRAINT "polls_options_finalized_ck" CHECK ((("options_finalized_at" IS NULL) OR "solicit_options")),
     CONSTRAINT "polls_question_ck" CHECK (((("group_id" IS NULL) AND ("question_position" IS NULL) AND ("question_title" IS NULL)) OR (("group_id" IS NOT NULL) AND ("question_position" >= 1) AND ("question_title" IS NOT NULL)))),
@@ -222,6 +222,70 @@ ALTER FUNCTION "public"."announce"("p_topic" "text", "p_event" "text") OWNER TO 
 
 
 COMMENT ON FUNCTION "public"."announce"("p_topic" "text", "p_event" "text") IS 'Tells one topic that something happened, at most once per topic and event per transaction. Every live-update message goes through here: the payload is empty and nothing reaches a listener before the commit, so a second message from the same transaction is a wasted round trip rather than news. Internal.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."apply_invitee_names"("p_poll_id" "uuid", "p_names" "jsonb") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_email text;
+  v_name text;
+begin
+  if p_names is null or p_names = 'null'::jsonb or p_names = '{}'::jsonb then
+    return;
+  end if;
+
+  if jsonb_typeof(p_names) <> 'object' then
+    raise exception 'Give the names as an object from address to name';
+  end if;
+
+  select * into v_poll from polls where id = p_poll_id;
+
+  if v_poll.mode <> 'invite' then
+    raise exception 'Only an invite poll gives its voters names';
+  end if;
+
+  -- A name is how the roster shows somebody, so a poll with no roster has
+  -- no use for one.
+  if not v_poll.show_voters then
+    raise exception 'Only a poll that shows its voters gives them names';
+  end if;
+
+  -- One at a time, so each is checked against the ones already given.
+  -- Addresses are compared as the list stores them, lowercased.
+  for v_email in
+    select iv.email from invited_voters iv where iv.poll_id = p_poll_id order by iv.email
+  loop
+    select nullif(trim(n.value #>> '{}'), '') into v_name
+    from jsonb_each(p_names) n
+    where lower(trim(n.key)) = v_email
+      and jsonb_typeof(n.value) = 'string'
+    limit 1;
+
+    -- All or none: a roster with some names and some addresses shows the
+    -- addresses of exactly the people it was meant to keep them for.
+    if v_name is null then
+      raise exception 'Give every voter a name: % has none', v_email;
+    end if;
+
+    perform validate_invitee_name(p_poll_id, v_name, v_email);
+
+    update invited_voters
+    set name = v_name
+    where email = v_email
+      and poll_id in (select q.id from poll_group_members(v_poll) q);
+  end loop;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."apply_invitee_names"("p_poll_id" "uuid", "p_names" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."apply_invitee_names"("p_poll_id" "uuid", "p_names" "jsonb") IS 'Gives every invitee of a poll just made the name the creator chose, on every question. Internal: called by create_poll and create_poll_group, in the transaction that made the poll.';
 
 
 
@@ -438,11 +502,9 @@ begin
 
   -- The voters, by ballot id so the order is the same on every count.
   select coalesce(array_agg(b.id order by b.id), '{}'::uuid[]),
-         coalesce(array_agg(coalesce(b.voter_name, lower(u.email), 'A voter') order by b.id), '{}'::text[])
+         coalesce(array_agg(coalesce(ballot_voter_label(b), 'A voter') order by b.id), '{}'::text[])
   into v_ballots, v_names
-  from ballots b
-  -- Invite ballots carry a voter_id and no name; open ones the reverse.
-  left join auth.users u on u.id = b.voter_id
+  from counted_ballots(p_poll_id) b
   where b.poll_id = p_poll_id;
 
   n := coalesce(array_length(v_ballots, 1), 0);
@@ -704,7 +766,7 @@ CREATE OR REPLACE FUNCTION "public"."ballot_given"("p_poll_id" "uuid") RETURNS T
          case when o.j ->> 'poll' = p_poll_id::text
               then (o.j -> 'given' ->> b.id::text)::numeric
               else b.given end
-  from ballots b,
+  from counted_ballots(p_poll_id) b,
        (select nullif(current_setting('app.sequential_given', true), '')::jsonb as j) o
   where b.poll_id = p_poll_id
 $$;
@@ -735,22 +797,26 @@ begin
         -- No ballot id in the payload: on an unnamed sheet it would be the
         -- one field that could be correlated with anything else, and the
         -- client only ever needs a row's position.
-        'voter', case when p_named then coalesce(b.voter_name, lower(u.email)) end,
+        'voter', case when p_named then ballot_voter_label(b) end,
         'scores', coalesce(
           (select jsonb_object_agg(s.candidate_id::text, s.score)
            from scores s where s.ballot_id = b.id),
           '{}'::jsonb)
       ) || case when p_named and g.given is not null
                 then jsonb_build_object('given', trim_scale(g.given))
+                else '{}'::jsonb end
+        -- A weighted voter's weight as the creator gave it. A question with
+        -- weighted voters always names its ballots, so this is never on an
+        -- unnamed sheet.
+        || case when p_named and b.weight is not null
+                then jsonb_build_object('weight', trim_scale(b.weight))
                 else '{}'::jsonb end as ballot,
       case
-        when p_named then lower(coalesce(b.voter_name, u.email))
+        when p_named then lower(ballot_voter_label(b))
         else md5(b.id::text)
       end as sort_key,
       b.id
     from ballots b
-    -- Invite ballots carry a voter_id and no name; open ones the reverse.
-    left join auth.users u on u.id = b.voter_id
     -- The N each ballot is counted at, which a sequential count may have set.
     join ballot_given(p_poll_id) g on g.ballot_id = b.id
     where b.poll_id = p_poll_id
@@ -766,6 +832,70 @@ $$;
 
 
 ALTER FUNCTION "public"."ballot_sheet"("p_poll_id" "uuid", "p_named" boolean) OWNER TO "postgres";
+
+
+CREATE TABLE IF NOT EXISTS "public"."ballots" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "poll_id" "uuid" NOT NULL,
+    "voter_id" "uuid",
+    "submitted_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "voter_name" "text",
+    "voter_key" "text",
+    "revised_at" timestamp with time zone,
+    "account_id" "uuid",
+    "given" numeric,
+    "weight" numeric,
+    CONSTRAINT "ballots_given_ck" CHECK ((("given" IS NULL) OR ("given" >= (0)::numeric))),
+    CONSTRAINT "ballots_one_owner_ck" CHECK ((("voter_id" IS NULL) OR ("account_id" IS NULL))),
+    CONSTRAINT "ballots_one_weighting_ck" CHECK ((("given" IS NULL) OR ("weight" IS NULL))),
+    CONSTRAINT "ballots_weight_ck" CHECK ((("weight" IS NULL) OR ("weight" > (0)::numeric)))
+);
+
+
+ALTER TABLE "public"."ballots" OWNER TO "postgres";
+
+
+COMMENT ON COLUMN "public"."ballots"."revised_at" IS 'When this ballot was last changed, or null if it never was. The scores are overwritten in place, so this is the only trace a revision leaves -- there is no history of what was scored before, which is the same secret ballot the poll promised when it was cast.';
+
+
+
+COMMENT ON COLUMN "public"."ballots"."account_id" IS 'The account that cast this ballot through a share link, when somebody was signed in. Null on every invite ballot (which carries voter_id instead) and on an open ballot cast signed out. Read only by the open_poll_* functions, to hand a signed-in voter their own ballot on any device.';
+
+
+
+COMMENT ON COLUMN "public"."ballots"."given" IS 'On a sequential question, the stars this ballot''s voter had given earlier winners: the carried row its name claimed, or the newcomer''s share (newcomer_given). Its weight is 5 / (5 + given). Null on every ballot of a question that is not sequential. Set when cast; a revision moves it only by changing the name on an open poll''s ballot.';
+
+
+
+COMMENT ON COLUMN "public"."ballots"."weight" IS 'On a question with weighted voters, the weight the creator gave this ballot''s voter: the carried row its name or address claimed. Every count weighs the ballot by it (poll_ballot_weights). Null on every ballot of any other question. Set when cast; a revision moves it only by changing the name on an open poll''s ballot.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballots") RETURNS "text"
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select coalesce(
+    -- An open ballot carries the name it was cast under.
+    p_ballot.voter_name,
+    -- An invite ballot is its invitee: their own name, the creator's, or the
+    -- address on a poll that shows addresses.
+    (select coalesce(iv.voter_name, iv.name, iv.email)
+       from auth.users u
+       join invited_voters iv on iv.poll_id = p_ballot.poll_id and iv.email = lower(u.email)
+      where u.id = p_ballot.voter_id),
+    -- An invitee taken off the list cannot have voted, but an address that
+    -- changed since is still somebody.
+    (select lower(u.email) from auth.users u where u.id = p_ballot.voter_id)
+  );
+$$;
+
+
+ALTER FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballots") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballots") IS 'Who a ballot is, as the poll shows its voters: the typed name on an open poll, and on an invite poll the invitee''s own name, then the creator''s name for them, then their address. Internal: the published sheet, the option assignment and the sequential count all name ballots through this, so they cannot disagree.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."begin_account_carry_over"() RETURNS "text"
@@ -994,7 +1124,7 @@ declare
   v_voter text := nullif(trim(coalesce(p_voter, '')), '');
   v_given numeric;
 begin
-  if not exists (select 1 from carried_weights where poll_id = p_poll_id) then
+  if not exists (select 1 from carried_weights where poll_id = p_poll_id and given is not null) then
     return null;
   end if;
 
@@ -1015,6 +1145,54 @@ $$;
 
 
 ALTER FUNCTION "public"."claim_carried_weight"("p_poll_id" "uuid", "p_voter" "text") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."claim_voter_weight"("p_poll_id" "uuid", "p_voter" "text") RETURNS numeric
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_voter text := nullif(trim(coalesce(p_voter, '')), '');
+  v_weight numeric;
+  v_mode text;
+begin
+  if not poll_weighs_voters(p_poll_id) then
+    return null;
+  end if;
+
+  select mode into v_mode from polls where id = p_poll_id;
+
+  if v_voter is not null then
+    update carried_weights
+    set claimed = true
+    where poll_id = p_poll_id and lower(voter) = lower(v_voter) and not claimed and weight is not null
+    returning weight into v_weight;
+
+    if found then
+      return v_weight;
+    end if;
+
+    if exists (
+      select 1 from carried_weights
+      where poll_id = p_poll_id and lower(voter) = lower(v_voter) and weight is not null
+    ) then
+      raise exception '"%" has already voted in this poll. If that is not you, tell the poll''s creator.', v_voter;
+    end if;
+  end if;
+
+  if v_mode = 'invite' then
+    raise exception 'This poll gives each voter a weight, and you have none. Ask the poll''s creator to give you one.';
+  end if;
+  raise exception 'Only the voters this poll lists can vote in it. Choose your name from the list.';
+end;
+$$;
+
+
+ALTER FUNCTION "public"."claim_voter_weight"("p_poll_id" "uuid", "p_voter" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."claim_voter_weight"("p_poll_id" "uuid", "p_voter" "text") IS 'On a question with weighted voters, claims the row matching a ballot''s name or address and returns its weight; refuses a voter with no row, and a name already claimed. Null on any other question. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."clear_confirmation_for_uninvited"() RETURNS "trigger"
@@ -1417,7 +1595,55 @@ $$;
 ALTER FUNCTION "public"."consensus_set_search"("p_voters" integer, "p_second" bigint[], "p_k" integer, "p_budget" bigint) OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_option_descriptions" "text"[] DEFAULT NULL::"text"[], "p_solicit_options" boolean DEFAULT false, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric, "p_carried" "jsonb" DEFAULT NULL::"jsonb", "p_option_costs" numeric[] DEFAULT NULL::numeric[]) RETURNS "uuid"
+CREATE OR REPLACE FUNCTION "public"."counted_ballots"("p_poll_id" "uuid") RETURNS SETOF "public"."ballots"
+    LANGUAGE "sql" STABLE
+    AS $$
+  select b.*
+  from public.ballots b
+  where b.poll_id = p_poll_id
+    and (nullif(current_setting('app.counted_ballots', true), '') is null
+         or b.id = any (nullif(current_setting('app.counted_ballots', true), '')::uuid[]))
+$$;
+
+
+ALTER FUNCTION "public"."counted_ballots"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+CREATE TABLE IF NOT EXISTS "public"."scores" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "ballot_id" "uuid" NOT NULL,
+    "candidate_id" "uuid" NOT NULL,
+    "score" smallint NOT NULL,
+    CONSTRAINT "scores_score_check" CHECK ((("score" >= 0) AND ("score" <= 5)))
+);
+
+
+ALTER TABLE "public"."scores" OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."counted_scores"("p_poll_id" "uuid") RETURNS SETOF "public"."scores"
+    LANGUAGE "sql" STABLE
+    AS $$
+  select s.*
+  from public.scores s
+  join public.counted_ballots(p_poll_id) b on b.id = s.ballot_id
+$$;
+
+
+ALTER FUNCTION "public"."counted_scores"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."counting_a_group"() RETURNS boolean
+    LANGUAGE "sql" STABLE
+    AS $$
+  select nullif(current_setting('app.counted_ballots', true), '') is not null
+$$;
+
+
+ALTER FUNCTION "public"."counting_a_group"() OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_option_descriptions" "text"[] DEFAULT NULL::"text"[], "p_solicit_options" boolean DEFAULT false, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric, "p_carried" "jsonb" DEFAULT NULL::"jsonb", "p_option_costs" numeric[] DEFAULT NULL::numeric[], "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb") RETURNS "uuid"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -1483,20 +1709,21 @@ begin
   );
 
   perform insert_carried_weights(v_id, p_carried);
+  perform apply_invitee_names(v_id, p_invitee_names);
 
   return v_id;
 end;
 $$;
 
 
-ALTER FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[]) OWNER TO "postgres";
+ALTER FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[]) IS 'Creates one poll with its options and its invitees. A time poll carries a schedule and options its creator''s browser enumerated from a painted calendar; the database stores it exactly as it stores any other poll. A time poll may collect its times from voters, through suggest_options. The kind also says which result the poll opens on; see polls.kind. p_carried makes it a sequential poll: see carried_weights. p_option_costs are each option''s number, paired by position with the options: a budget''s costs or an assignment''s places.';
+COMMENT ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") IS 'Creates one poll with its options and its invitees. A time poll carries a schedule and options its creator''s browser enumerated from a painted calendar; the database stores it exactly as it stores any other poll. A time poll may collect its times from voters, through suggest_options. The kind also says which result the poll opens on; see polls.kind. p_carried makes it a sequential poll: see carried_weights. p_option_costs are each option''s number, paired by position with the options: a budget''s costs or an assignment''s places. p_invitee_names gives every invitee a name, from address to name, so the poll shows its voters by name rather than by address.';
 
 
 
-CREATE OR REPLACE FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_solicit_options" boolean DEFAULT false) RETURNS "uuid"
+CREATE OR REPLACE FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_solicit_options" boolean DEFAULT false, "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb") RETURNS "uuid"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -1605,15 +1832,19 @@ begin
     end if;
   end loop;
 
+  -- Once, after every question has its list: the names are the poll's, and
+  -- apply_invitee_names writes them across the group.
+  perform apply_invitee_names(v_first, p_invitee_names);
+
   return v_first;
 end;
 $$;
 
 
-ALTER FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean) OWNER TO "postgres";
+ALTER FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean) IS 'Creates a poll that asks several questions: one poll row per question, sharing a group, a title, a description, an invite list and their settings. One transaction. Each question carries a kind of its own (and a time question a schedule, a ranking or multiple winners a number). A soliciting group collects options question by question and opens all of them at once; see finalize_options.';
+COMMENT ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") IS 'Creates a poll that asks several questions: one poll row per question, sharing a group, a title, a description, an invite list and their settings. One transaction. Each question carries a kind of its own (and a time question a schedule, a ranking or multiple winners a number). A soliciting group collects options question by question and opens all of them at once; see finalize_options. p_invitee_names gives every invitee a name, as for create_poll.';
 
 
 
@@ -2227,6 +2458,34 @@ $$;
 ALTER FUNCTION "public"."get_poll_fractional_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[]) OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."get_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb" DEFAULT '{}'::"jsonb") RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_results_readable(p_poll_id);
+  return poll_group_count(p_poll_id, p_groups, p_similar, p_group, p_count, p_args);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."get_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."get_poll_groups"("p_poll_id" "uuid", "p_groups" integer DEFAULT NULL::integer, "p_similar" boolean DEFAULT NULL::boolean) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_results_readable(p_poll_id);
+  return poll_groups(p_poll_id, p_groups, p_similar);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."get_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) OWNER TO "postgres";
+
+
 CREATE OR REPLACE FUNCTION "public"."get_poll_multiple_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[] DEFAULT '{}'::"uuid"[]) RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -2297,6 +2556,36 @@ $$;
 ALTER FUNCTION "public"."get_poll_sequential"("p_poll_id" "uuid", "p_kind" "text", "p_given" numeric[]) OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") RETURNS "jsonb"
+    LANGUAGE "plpgsql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+begin
+  select * into v_poll from polls where id = p_poll_id;
+
+  if not found or v_poll.created_by is distinct from auth.uid() then
+    raise exception 'Poll not found';
+  end if;
+
+  return (
+    select coalesce(jsonb_agg(jsonb_build_object('voter', voter, 'weight', trim_scale(weight))
+                              order by lower(voter)), '[]'::jsonb)
+    from carried_weights
+    where poll_id = p_poll_id and weight is not null
+  );
+end;
+$$;
+
+
+ALTER FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") IS 'The voters a question with weighted voters lists, each with its weight, for the poll''s creator only. Empty on any other question.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."guard_anonymous_polls"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -2353,8 +2642,8 @@ CREATE OR REPLACE FUNCTION "public"."guard_invitee_changes"() RETURNS "trigger"
     AS $$
 declare
   v_poll_id uuid;
+  v_poll polls;
   v_invited int;
-  v_voted int;
   v_sent int;
 begin
   perform lock_poll(case when tg_op = 'DELETE' then old.poll_id else new.poll_id end);
@@ -2365,26 +2654,30 @@ begin
     v_poll_id := new.poll_id;
   end if;
 
+  select * into v_poll from polls where id = v_poll_id;
+
   -- Parent poll already gone => cascade from deleting the poll itself.
-  if not exists (select 1 from polls where id = v_poll_id) then
+  if not found then
     if tg_op = 'DELETE' then return old; else return new; end if;
   end if;
 
   if tg_op = 'INSERT' then
-    if exists (select 1 from polls where id = v_poll_id and mode <> 'invite') then
+    if v_poll.mode <> 'invite' then
       raise exception 'This poll is open to anyone with the link, so it has no invitee list';
     end if;
 
-    if exists (select 1 from polls where id = v_poll_id and closed_at is not null) then
+    if v_poll.closed_at is not null then
       raise exception 'Cannot invite people to a poll that has been closed';
     end if;
 
-    select count(*) into v_invited from invited_voters where poll_id = v_poll_id;
-    select count(*) into v_voted from ballots where poll_id = v_poll_id;
-
-    if v_invited > 0 and v_voted >= v_invited then
+    -- Every question's gate, which is what poll_results_revealed asks: the
+    -- results of a poll of several questions are out when all of them have
+    -- stopped, and until then somebody added can still answer all of them.
+    if (select bool_and(poll_gate_open(q.*)) from poll_group_members(v_poll) q) then
       raise exception 'Cannot invite people once the results have been revealed';
     end if;
+
+    select count(*) into v_invited from invited_voters where poll_id = v_poll_id;
 
     if v_invited >= 500 then
       raise exception 'A poll can invite 500 people';
@@ -2508,6 +2801,9 @@ declare
   v_item jsonb;
   v_voter text;
   v_given numeric;
+  v_weight numeric;
+  v_weighs boolean;
+  v_missing text;
 begin
   if p_carried is null or p_carried = 'null'::jsonb then
     return;
@@ -2523,38 +2819,78 @@ begin
 
   select * into v_poll from polls where id = p_poll_id;
 
-  if v_poll.kind not in ('option', 'ranking', 'multiple') then
-    raise exception 'Only a question decided by STAR can be a sequential poll%', v_which;
-  end if;
+  -- One list is one variant: every row a weight (weighted voters), or every
+  -- row the stars for earlier winners (a sequential poll).
+  v_weighs := coalesce(jsonb_typeof(p_carried -> 0) = 'object' and (p_carried -> 0) ? 'weight', false);
 
-  -- A question takes one variant at most: a calendar, a sequence or a budget.
-  if v_poll.schedule is not null then
-    raise exception 'A sequential poll cannot also be a time poll%', v_which;
-  end if;
-
-  if v_poll.show_voters <> v_poll.show_ballots then
-    raise exception 'A sequential poll shows both who voted and the ballots, or neither';
+  if exists (
+    select 1 from jsonb_array_elements(p_carried) x
+    where jsonb_typeof(x) <> 'object' or (x ? 'weight') <> v_weighs or (v_weighs and x ? 'given')
+  ) then
+    raise exception 'Give every voter a weight, or every voter the stars they gave earlier winners%', v_which;
   end if;
 
   if jsonb_array_length(p_carried) > 500 then
-    raise exception 'A sequential poll can carry 500 earlier voters%', v_which;
+    raise exception 'A poll can list 500 voters%', v_which;
+  end if;
+
+  if v_weighs then
+    if v_poll.kind not in ('option', 'ranking', 'multiple', 'fractional') then
+      raise exception 'Only the best option, multiple winners, proportional winners or fractional winners can weigh its voters%', v_which;
+    end if;
+
+    -- A question takes one variant at most.
+    if v_poll.schedule is not null then
+      raise exception 'A poll with weighted voters cannot also be a time poll%', v_which;
+    end if;
+
+    -- See the head of this migration: chosen weights can read private
+    -- ballots off the totals.
+    if not (v_poll.show_voters and v_poll.show_ballots) then
+      raise exception 'A poll with weighted voters shows who voted and publishes the ballots';
+    end if;
+  else
+    if v_poll.kind not in ('option', 'ranking', 'multiple') then
+      raise exception 'Only a question decided by STAR can be a sequential poll%', v_which;
+    end if;
+
+    -- A question takes one variant at most: a calendar, a sequence or a budget.
+    if v_poll.schedule is not null then
+      raise exception 'A sequential poll cannot also be a time poll%', v_which;
+    end if;
+
+    if v_poll.show_voters <> v_poll.show_ballots then
+      raise exception 'A sequential poll shows both who voted and the ballots, or neither';
+    end if;
   end if;
 
   for v_item in select * from jsonb_array_elements(p_carried) loop
     v_voter := nullif(trim(coalesce(v_item ->> 'voter', '')), '');
 
     if v_voter is null then
-      raise exception 'Every earlier voter needs a name%', v_which;
+      raise exception 'Every % needs a name%', case when v_weighs then 'voter' else 'earlier voter' end, v_which;
     end if;
 
-    if jsonb_typeof(v_item -> 'given') is distinct from 'number' then
-      raise exception 'Stars given to previous winners must be a number%', v_which;
-    end if;
+    v_given := null;
+    v_weight := null;
 
-    v_given := (v_item ->> 'given')::numeric;
+    if v_weighs then
+      if jsonb_typeof(v_item -> 'weight') is distinct from 'number' then
+        raise exception 'A voter''s weight must be a number%', v_which;
+      end if;
 
-    if v_given < 0 or v_given > 10000 then
-      raise exception 'Stars given to previous winners must be from 0 to 10000%', v_which;
+      v_weight := (v_item ->> 'weight')::numeric;
+      perform validate_voter_weight(v_weight, format('The weight of %s%s', v_voter, v_which));
+    else
+      if jsonb_typeof(v_item -> 'given') is distinct from 'number' then
+        raise exception 'Stars given to previous winners must be a number%', v_which;
+      end if;
+
+      v_given := (v_item ->> 'given')::numeric;
+
+      if v_given < 0 or v_given > 10000 then
+        raise exception 'Stars given to previous winners must be from 0 to 10000%', v_which;
+      end if;
     end if;
 
     if v_poll.mode = 'invite' then
@@ -2570,8 +2906,27 @@ begin
       raise exception '"%" is listed twice%', v_voter, v_which;
     end if;
 
-    insert into carried_weights (poll_id, voter, given) values (p_poll_id, v_voter, v_given);
+    insert into carried_weights (poll_id, voter, given, weight)
+    values (p_poll_id, v_voter, v_given, v_weight);
   end loop;
+
+  -- Only listed voters vote, so an invitee left off the list could never
+  -- vote at all.
+  if v_weighs and v_poll.mode = 'invite' then
+    select iv.email into v_missing
+    from invited_voters iv
+    where iv.poll_id = p_poll_id
+      and not exists (
+        select 1 from carried_weights cw
+        where cw.poll_id = p_poll_id and lower(cw.voter) = iv.email
+      )
+    order by iv.email
+    limit 1;
+
+    if v_missing is not null then
+      raise exception 'Give % a weight%: only the voters with one can vote', v_missing, v_which;
+    end if;
+  end if;
 end;
 $$;
 
@@ -2723,6 +3078,10 @@ begin
     raise exception 'An option assignment says who gets which option, so it must show who voted';
   end if;
 
+  if p_kind in ('groups', 'mixed_groups') and not p_show_voters then
+    raise exception 'Group formation says who is in which group, so it must show who voted';
+  end if;
+
   -- Drop blanks but keep the author's ordering, carrying each option's
   -- description along with it.
   select coalesce(jsonb_agg(
@@ -2785,6 +3144,91 @@ ALTER FUNCTION "public"."insert_poll_row"("p_title" "text", "p_description" "tex
 
 
 COMMENT ON FUNCTION "public"."insert_poll_row"("p_title" "text", "p_description" "text", "p_question_title" "text", "p_options" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_group_id" "uuid", "p_question_position" integer, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric) IS 'One poll row with its options and its invitees, for the two functions that create polls. Internal: it checks the title, the description and the option list, because its callers have checked the rest.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."invite_voter"("p_poll_id" "uuid", "p_email" "text", "p_name" "text" DEFAULT NULL::"text", "p_weight" numeric DEFAULT NULL::numeric) RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $_$
+declare
+  v_poll polls;
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_question uuid;
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_weighs boolean;
+begin
+  perform lock_poll(p_poll_id);
+
+  select * into v_poll from polls where id = p_poll_id and created_by = auth.uid();
+
+  -- The same 'not found' a poll that exists but isn't yours gets everywhere
+  -- else.
+  if not found then
+    raise exception 'Poll not found';
+  end if;
+
+  -- The shape invited_voters_email_ck holds the table to, said in words
+  -- before the constraint can say it in its own.
+  if v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
+    raise exception 'That does not look like an email address';
+  end if;
+
+  -- A poll whose voters were given names gives everybody one, so the roster
+  -- never shows a name beside an address; a poll that shows addresses gives
+  -- nobody one, since a name would make it the other kind of poll.
+  if poll_names_voters(p_poll_id) then
+    if v_name is null then
+      raise exception 'Give % a name: this poll shows its voters by name', v_email;
+    end if;
+    perform validate_invitee_name(p_poll_id, v_name, v_email);
+  elsif v_name is not null then
+    raise exception 'This poll shows its voters by email address, so they are not given names';
+  end if;
+
+  select bool_or(poll_weighs_voters(q.id)) into v_weighs from poll_group_members(v_poll) q;
+
+  if v_weighs then
+    if p_weight is null then
+      raise exception 'Give % a weight: this poll weighs its voters', v_email;
+    end if;
+    perform validate_voter_weight(p_weight, format('The weight of %s', v_email));
+  elsif p_weight is not null then
+    raise exception 'This poll does not weigh its voters, so they are not given weights';
+  end if;
+
+  -- First question first, which is the one the invitation is sent about; see
+  -- trg_send_invite_email. An address already on a question is left as it
+  -- is, so inviting somebody again completes a list that was left lopsided
+  -- rather than refusing to touch it. Everything else -- an open poll, a
+  -- closed one, results that are out, the ceilings -- is
+  -- guard_invitee_changes', asked of every row.
+  --
+  -- Asked first rather than left to `on conflict`: the guard is a BEFORE
+  -- trigger, and would count an invitation for a row that was never written.
+  for v_question in select q.id from poll_group_members(v_poll) q loop
+    if not exists (
+      select 1 from invited_voters where poll_id = v_question and email = v_email
+    ) then
+      insert into invited_voters (poll_id, email, name) values (v_question, v_email, v_name);
+    end if;
+
+    -- A row already there keeps its weight: it is the one this invitee was
+    -- given, and may already be claimed.
+    if poll_weighs_voters(v_question) and not exists (
+      select 1 from carried_weights where poll_id = v_question and lower(voter) = v_email
+    ) then
+      insert into carried_weights (poll_id, voter, weight) values (v_question, v_email, p_weight);
+    end if;
+  end loop;
+end;
+$_$;
+
+
+ALTER FUNCTION "public"."invite_voter"("p_poll_id" "uuid", "p_email" "text", "p_name" "text", "p_weight" numeric) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."invite_voter"("p_poll_id" "uuid", "p_email" "text", "p_name" "text", "p_weight" numeric) IS 'Adds one address to the creator''s own poll, on every question of it, and invites them once. The only way onto an invite list after the poll is made. A poll that shows its voters by name needs a name with the address; any other poll refuses one. A poll with weighted voters needs a weight with it; any other poll refuses one.';
 
 
 
@@ -3468,7 +3912,7 @@ CREATE OR REPLACE FUNCTION "public"."newcomer_given"("p_poll_id" "uuid") RETURNS
     AS $$
   select trim_scale(round(5 / avg(5 / (5 + given)) - 5, 6))
   from carried_weights
-  where poll_id = p_poll_id
+  where poll_id = p_poll_id and given is not null
   having count(*) > 0
 $$;
 
@@ -4062,6 +4506,34 @@ COMMENT ON FUNCTION "public"."open_poll_group"("p_poll_id" "uuid") IS 'The quest
 
 
 
+CREATE OR REPLACE FUNCTION "public"."open_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb" DEFAULT '{}'::"jsonb") RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_open_results_readable(p_poll_id);
+  return poll_group_count(p_poll_id, p_groups, p_similar, p_group, p_count, p_args);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."open_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."open_poll_groups"("p_poll_id" "uuid", "p_groups" integer DEFAULT NULL::integer, "p_similar" boolean DEFAULT NULL::boolean) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_open_results_readable(p_poll_id);
+  return poll_groups(p_poll_id, p_groups, p_similar);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."open_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) OWNER TO "postgres";
+
+
 CREATE OR REPLACE FUNCTION "public"."open_poll_multiple_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[] DEFAULT '{}'::"uuid"[]) RETURNS "jsonb"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -4170,6 +4642,31 @@ begin
     raise exception '"%" has already voted in this poll. Add a last initial if that is not you.', v_name;
   end;
 
+  -- On a sequential question the ballot's N follows its name: the row the old
+  -- name claimed goes back to the list, and the new name claims its own or
+  -- makes the ballot a newcomer. After the update above, so a name another
+  -- ballot holds has been refused before any row moves. A change of case
+  -- alone names the same row and moves nothing.
+  if lower(v_name) is distinct from lower(v_old_name)
+     and exists (select 1 from carried_weights where poll_id = v_poll.id and given is not null) then
+    update carried_weights set claimed = false
+    where poll_id = v_poll.id and lower(voter) = lower(v_old_name) and claimed;
+
+    update ballots set given = claim_carried_weight(v_poll.id, v_name)
+    where id = v_ballot_id;
+  end if;
+
+  -- On a question with weighted voters the weight follows the name the same
+  -- way, except that a name off the list, or one another ballot has claimed,
+  -- is refused (claim_voter_weight), which takes the whole revision with it.
+  if lower(v_name) is distinct from lower(v_old_name) and poll_weighs_voters(v_poll.id) then
+    update carried_weights set claimed = false
+    where poll_id = v_poll.id and lower(voter) = lower(v_old_name) and claimed;
+
+    update ballots set weight = claim_voter_weight(v_poll.id, v_name)
+    where id = v_ballot_id;
+  end if;
+
   -- There is no trigger on an UPDATE of ballots (a changed vote says nothing;
   -- see AGENTS.md), so a roster that moved is announced here.
   if v_name is distinct from v_old_name then
@@ -4182,7 +4679,7 @@ $$;
 ALTER FUNCTION "public"."open_poll_revise"("p_poll_id" "uuid", "p_scores" "jsonb", "p_voter_key" "text", "p_voter_name" "text") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."open_poll_revise"("p_poll_id" "uuid", "p_scores" "jsonb", "p_voter_key" "text", "p_voter_name" "text") IS 'Replaces the scores on this reader''s ballot -- the one their account cast, on any device, or the one this voter_key cast -- until the poll closes. A name, where the poll shows respondents, replaces the one on the ballot and announces the poll; null keeps it.';
+COMMENT ON FUNCTION "public"."open_poll_revise"("p_poll_id" "uuid", "p_scores" "jsonb", "p_voter_key" "text", "p_voter_name" "text") IS 'Replaces the scores on this reader''s ballot -- the one their account cast, on any device, or the one this voter_key cast -- until the poll closes. A name, where the poll shows respondents, replaces the one on the ballot and announces the poll; null keeps it. On a sequential question a changed name moves the ballot''s N to the earlier voter it now names, or to a newcomer''s.';
 
 
 
@@ -4224,10 +4721,12 @@ declare
   v_key text;
   v_ballot_id uuid;
   v_option_count int;
+  v_cast int;
   v_item jsonb;
   v_candidate_id uuid;
   v_score int;
   v_given numeric;
+  v_weight numeric;
 begin
   perform lock_poll(p_poll_id);
 
@@ -4270,6 +4769,15 @@ begin
     raise exception 'You have already voted in this poll';
   end if;
 
+  -- After "you have already voted", so somebody who has is told that rather
+  -- than this. Changing a vote is another door and is never refused here.
+  select count(*) into v_cast from ballots where poll_id = v_poll.id;
+  select count(*) into v_option_count from candidates where poll_id = v_poll.id;
+
+  if v_cast >= 2000 or v_cast >= 250000 / greatest(v_option_count, 1) then
+    raise exception 'This poll has as many votes as it can count';
+  end if;
+
   -- The key goes on the ballot unless another account's ballot already holds
   -- it -- a shared browser, the next person signed in. Their ballot is found
   -- by their account, so it needs no key, and a key cannot be on two ballots.
@@ -4277,8 +4785,6 @@ begin
   if exists (select 1 from ballots where poll_id = v_poll.id and voter_key = p_voter_key) then
     v_key := null;
   end if;
-
-  select count(*) into v_option_count from candidates where poll_id = v_poll.id;
 
   if jsonb_array_length(p_scores) is distinct from v_option_count then
     raise exception 'Must submit a score for every option';
@@ -4288,10 +4794,12 @@ begin
   -- that hides names: there the name finds the weight and is then thrown
   -- away, as every name on such a poll is.
   v_given := claim_carried_weight(v_poll.id, p_voter_name);
+  -- A question with weighted voters shows who voted, so v_name is the name.
+  v_weight := claim_voter_weight(v_poll.id, v_name);
 
   begin
-    insert into ballots (poll_id, voter_id, account_id, voter_name, voter_key, given)
-    values (v_poll.id, null, auth.uid(), v_name, v_key, v_given)
+    insert into ballots (poll_id, voter_id, account_id, voter_name, voter_key, given, weight)
+    values (v_poll.id, null, auth.uid(), v_name, v_key, v_given, v_weight)
     returning id into v_ballot_id;
   exception when unique_violation then
     -- Either the name is taken, or this reader raced themselves (a
@@ -4614,7 +5122,10 @@ begin
     'winner_name', v_poll.winner_name,
     'winner_settled', v_poll.winner_settled_at is not null,
     'sequential', v_sequential,
-    'carried_names', v_carried_names
+    'carried_names', v_carried_names,
+    -- A question with weighted voters takes only the names it lists, so the
+    -- ballot offers them as a list to pick from rather than a box to type in.
+    'weighs_voters', v_sequential and poll_weighs_voters(v_poll.id)
   );
 end;
 $$;
@@ -4851,13 +5362,18 @@ CREATE OR REPLACE FUNCTION "public"."poll_ballot_weights"("p_poll_id" "uuid") RE
     LANGUAGE "sql" STABLE SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
-  select g.ballot_id, (5 + m.low) / (5 + coalesce(g.given, 0))
-  from ballot_given(p_poll_id) g,
+  select g.ballot_id, coalesce(b.weight, 1) * (5 + m.low) / (5 + coalesce(g.given, 0))
+  from ballot_given(p_poll_id) g
+  join ballots b on b.id = g.ballot_id,
        (select coalesce(min(given), 0) as low from ballot_given(p_poll_id)) m
 $$;
 
 
 ALTER FUNCTION "public"."poll_ballot_weights"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_ballot_weights"("p_poll_id" "uuid") IS 'What each ballot of a question counts at: on a sequential question 5 / (5 + N), scaled so the strongest counts as one; on a question with weighted voters the weight its voter was given, as given; one on any other. Every weighted count reads it. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_ballots"("p_poll_id" "uuid") RETURNS "jsonb"
@@ -4983,7 +5499,7 @@ begin
   v_left := v_budget;
 
   select coalesce(array_agg(id order by id), '{}'::uuid[]) into v_ballots
-  from ballots where poll_id = p_poll_id;
+  from counted_ballots(p_poll_id) where poll_id = p_poll_id;
 
   if coalesce(array_length(v_ballots, 1), 0) = 0 then
     raise exception 'No votes were cast in this poll';
@@ -5181,7 +5697,7 @@ begin
     raise exception 'Too many options left out';
   end if;
 
-  select count(*) into v_voters from ballots where poll_id = p_poll_id;
+  select count(*) into v_voters from counted_ballots(p_poll_id) where poll_id = p_poll_id;
   if v_voters = 0 then
     raise exception 'No votes were cast in this poll';
   end if;
@@ -5207,7 +5723,7 @@ begin
     array_agg(coalesce(s.score, 0)::int order by coalesce(s.score, 0)) as ladder,
     coalesce(sum(s.score), 0)::int as total
   from candidates c
-  join ballots b on b.poll_id = p_poll_id
+  join counted_ballots(p_poll_id) b on b.poll_id = p_poll_id
   left join scores s on s.ballot_id = b.id and s.candidate_id = c.id
   where c.id = any(v_pool)
   group by c.id, c.name;
@@ -5309,7 +5825,7 @@ begin
     2);
   perform validate_winner_count(v_k);
 
-  select count(*) into v_voters from ballots where poll_id = p_poll_id;
+  select count(*) into v_voters from counted_ballots(p_poll_id) where poll_id = p_poll_id;
   if v_voters = 0 then
     raise exception 'No votes were cast in this poll';
   end if;
@@ -5343,7 +5859,7 @@ begin
       string_agg(case when coalesce(s.score, 0) >= 4 then '1' else '0' end, '' order by b.id)::bit varying as m4,
       string_agg(case when coalesce(s.score, 0) >= 5 then '1' else '0' end, '' order by b.id)::bit varying as m5
     from candidates c
-    join ballots b on b.poll_id = p_poll_id
+    join counted_ballots(p_poll_id) b on b.poll_id = p_poll_id
     left join scores s on s.ballot_id = b.id and s.candidate_id = c.id
     where c.poll_id = p_poll_id
       and not (c.id = any(coalesce(p_excluded, '{}'::uuid[])))
@@ -5366,7 +5882,7 @@ begin
   drop table if exists _consensus_served;
   create temp table _consensus_served on commit drop as
   select b.id as bid, coalesce(max(s.score), 0)::int as served
-  from ballots b
+  from counted_ballots(p_poll_id) b
   left join scores s on s.ballot_id = b.id and s.candidate_id = any(v_chosen)
   where b.poll_id = p_poll_id
   group by b.id;
@@ -5382,7 +5898,7 @@ begin
   from (
     select min(coalesce(s.score, 0)) as f
     from _consensus_masks c
-    join ballots b on b.poll_id = p_poll_id
+    join counted_ballots(p_poll_id) b on b.poll_id = p_poll_id
     left join scores s on s.ballot_id = b.id and s.candidate_id = c.id
     group by c.id
   ) floors;
@@ -5391,16 +5907,21 @@ begin
     'id', w.id,
     'name', w.name,
     'total_score', w.total,
-    'best_for', w.best_for
+    'best_for', w.best_for,
+    'best_for_score', w.best_for_score
   ) order by w.best_for desc, w.total desc, w.name, w.id), '[]'::jsonb)
   into v_winners
   from (
-    select c.id, c.name, c.total,
-           (select count(*)::int
-              from _consensus_served v
-              join scores s on s.ballot_id = v.bid and s.candidate_id = c.id
-             where v.served > 0 and s.score = v.served) as best_for
+    -- The voters each winner serves best (each, where several tie), and the
+    -- stars they gave it, which is what each of them is served.
+    select c.id, c.name, c.total, best.n as best_for, best.stars as best_for_score
     from _consensus_masks c
+    cross join lateral (
+      select count(*)::int as n, coalesce(sum(v.served), 0)::int as stars
+        from _consensus_served v
+        join scores s on s.ballot_id = v.bid and s.candidate_id = c.id
+       where v.served > 0 and s.score = v.served
+    ) best
     where c.id = any(v_chosen)
   ) w;
 
@@ -5603,7 +6124,7 @@ begin
   end if;
   perform validate_amount(v_budget, 'The budget');
 
-  if not exists (select 1 from ballots where poll_id = p_poll_id) then
+  if not exists (select 1 from counted_ballots(p_poll_id) where poll_id = p_poll_id) then
     raise exception 'No votes were cast in this poll';
   end if;
 
@@ -5612,8 +6133,8 @@ begin
   select c.id as cid, c.name,
          case when p_costs ? c.id::text then (p_costs ->> c.id::text)::numeric
               else c.kind_value end as cost,
-         coalesce((select sum(s.score) from scores s where s.candidate_id = c.id), 0) as total,
-         (select count(*) from scores s where s.candidate_id = c.id and s.score = 5) as five_stars
+         coalesce((select sum(s.score) from counted_scores(p_poll_id) s where s.candidate_id = c.id), 0) as total,
+         (select count(*) from counted_scores(p_poll_id) s where s.candidate_id = c.id and s.score = 5) as five_stars
   from candidates c
   where c.poll_id = p_poll_id
     and not (c.id = any(coalesce(p_excluded, '{}'::uuid[])));
@@ -5657,7 +6178,7 @@ begin
       select bl.id,
              array_agg(coalesce(s.score, 0)::float8 * v_average / v_costs[o.ord::int]
                        order by o.ord) as pattern
-      from ballots bl
+      from counted_ballots(p_poll_id) bl
       cross join unnest(v_pool) with ordinality o(cid, ord)
       left join scores s on s.ballot_id = bl.id and s.candidate_id = o.cid
       where bl.poll_id = p_poll_id
@@ -5759,20 +6280,23 @@ begin
     raise exception 'Too many options left out';
   end if;
 
-  if not exists (select 1 from ballots where poll_id = p_poll_id) then
+  if not exists (select 1 from counted_ballots(p_poll_id) where poll_id = p_poll_id) then
     raise exception 'No votes were cast in this poll';
   end if;
 
   -- The pool: the options with the most stars, ties on stars going to more
   -- five-star votes, then by id, so the same ballots give the same pool.
+  -- Stars and votes at each ballot's weight, on a question with weighted
+  -- voters; every other ballot weighs one.
   select coalesce(array_agg(cid order by total desc, five_stars desc, cid), '{}'::uuid[])
   into v_pool
   from (
     select cand.id as cid,
-           coalesce(sum(s.score), 0) as total,
-           count(s.score) filter (where s.score = 5) as five_stars
+           coalesce(sum(s.score * coalesce(bw.weight, 1)), 0) as total,
+           coalesce(sum(coalesce(bw.weight, 1)) filter (where s.score = 5), 0) as five_stars
     from candidates cand
-    left join scores s on s.candidate_id = cand.id
+    left join counted_scores(p_poll_id) s on s.candidate_id = cand.id
+    left join ballots bw on bw.id = s.ballot_id
     where cand.poll_id = p_poll_id
       and not (cand.id = any(coalesce(p_excluded, '{}'::uuid[])))
     group by cand.id
@@ -5787,19 +6311,25 @@ begin
 
   -- Every ballot's scores for the pool, in the pool's order (a missing score
   -- is 0), folded into distinct patterns. A pattern of all zeros is dropped.
+  -- A pattern counts the weight of the ballots that cast it: one each, or on
+  -- a question with weighted voters the weight each voter was given, which
+  -- makes the product being maximised each voter's satisfaction raised to
+  -- their weight. (A sequential ballot's weight is not read: a sequential
+  -- question cannot ask for a split.)
   select coalesce(array_agg(n::float8 order by pattern), '{}'),
          coalesce(array_agg(pattern order by pattern), '{}')
   into v_counts, v_scores
   from (
-    select pattern, count(*) as n
+    select pattern, sum(weight) as n
     from (
       select bl.id,
+             coalesce(bl.weight, 1) as weight,
              array_agg(coalesce(s.score, 0)::float8 order by o.ord) as pattern
-      from ballots bl
+      from counted_ballots(p_poll_id) bl
       cross join unnest(v_pool) with ordinality o(cid, ord)
       left join scores s on s.ballot_id = bl.id and s.candidate_id = o.cid
       where bl.poll_id = p_poll_id
-      group by bl.id
+      group by bl.id, bl.weight
     ) per_ballot
     where pattern <> array_fill(0::float8, array[v_k])
     group by pattern
@@ -6092,6 +6622,9 @@ begin
       -- refused: opening is one act over every question, so the button has
       -- to know about every question's list and not just this one's.
       'option_count', (select count(*)::int from candidates c where c.poll_id = q.id),
+      -- And what "Close poll" and "Reopen poll" need, for the same reason:
+      -- they are one act over every question too.
+      'voted_count', (select count(*)::int from ballots b where b.poll_id = q.id),
       -- Which questions this reader has already answered. Free on this side:
       -- an invite ballot carries the voter's account, so nothing has to be
       -- linked to find them -- and so does an open ballot its creator cast
@@ -6120,8 +6653,79 @@ $$;
 ALTER FUNCTION "public"."poll_group"("p_poll_id" "uuid") OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."poll_group"("p_poll_id" "uuid") IS 'The questions of the poll this one belongs to, in order, with whether the reader has answered each and whether they have finished adding options to each; empty for a poll that asks one question.';
+COMMENT ON FUNCTION "public"."poll_group"("p_poll_id" "uuid") IS 'The questions of the poll this one belongs to, in order, with how many options and ballots each holds, whether the reader has answered each and whether they have finished adding options to each; empty for a poll that asks one question.';
 
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_ballots uuid[];
+  v_args jsonb := coalesce(p_args, '{}'::jsonb);
+  v_excluded uuid[];
+  v_result jsonb;
+begin
+  select * into v_poll from polls where id = p_poll_id;
+
+  if not found then
+    raise exception 'Poll not found';
+  end if;
+
+  if not (v_poll.show_voters and v_poll.show_ballots) then
+    raise exception 'This poll keeps its ballots private, so a group''s ballots cannot be counted on their own';
+  end if;
+
+  if p_count is null or p_count not in ('results', 'ranking', 'multiple_winners', 'fractional_winners',
+                                        'consensus', 'consensus_winners', 'budget', 'assignment', 'scores') then
+    raise exception 'Unknown count';
+  end if;
+
+  perform validate_group_count(p_groups);
+
+  if p_group is null or p_group < 1 or p_group > p_groups then
+    raise exception 'There is no such group';
+  end if;
+
+  select coalesce(array_agg(vg.ballot_id), '{}'::uuid[]) into v_ballots
+  from voter_groups(p_poll_id, p_groups, p_similar) vg
+  where vg.grp = p_group;
+
+  if cardinality(v_ballots) = 0 then
+    raise exception 'Nobody is in this group';
+  end if;
+
+  select coalesce(array_agg(x::uuid), '{}'::uuid[]) into v_excluded
+  from jsonb_array_elements_text(coalesce(v_args -> 'p_excluded', '[]'::jsonb)) x;
+
+  perform set_config('app.counted_ballots', v_ballots::text, true);
+
+  v_result := case p_count
+    when 'results' then poll_tally(p_poll_id)
+    when 'ranking' then poll_ranking(p_poll_id)
+    when 'multiple_winners' then poll_multiple_winners(p_poll_id, v_excluded)
+    when 'fractional_winners' then poll_fractional_winners(p_poll_id, v_excluded)
+    when 'consensus' then poll_consensus(p_poll_id, v_excluded)
+    when 'consensus_winners' then
+      poll_consensus_winners(p_poll_id, v_excluded, (v_args ->> 'p_winners')::int)
+    when 'budget' then
+      poll_budget_count(p_poll_id, v_excluded, v_args -> 'p_costs', (v_args ->> 'p_budget')::numeric,
+                        coalesce(v_args ->> 'p_choice', 'multiple'))
+    when 'assignment' then
+      poll_assignment(p_poll_id, v_excluded, v_args -> 'p_places', (v_args ->> 'p_per_voter')::int)
+    when 'scores' then poll_scores(p_poll_id)
+  end;
+
+  perform set_config('app.counted_ballots', '', true);
+
+  return v_result;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_group_members"("p_poll" "public"."polls") RETURNS SETOF "public"."polls"
@@ -6141,6 +6745,81 @@ ALTER FUNCTION "public"."poll_group_members"("p_poll" "public"."polls") OWNER TO
 
 COMMENT ON FUNCTION "public"."poll_group_members"("p_poll" "public"."polls") IS 'Every question in this poll''s group, in order; the poll itself alone when it has no group. Internal: it answers about rows the caller has already established it may read.';
 
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_groups"("p_poll_id" "uuid", "p_groups" integer DEFAULT NULL::integer, "p_similar" boolean DEFAULT NULL::boolean) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_groups int;
+  v_similar boolean;
+  v_voters int;
+  v_out jsonb;
+  v_left jsonb;
+begin
+  select * into v_poll from polls where id = p_poll_id;
+
+  if not found then
+    raise exception 'Poll not found';
+  end if;
+
+  if not v_poll.show_voters then
+    raise exception 'This poll hides who voted, so it cannot be split into groups';
+  end if;
+
+  if poll_is_weighted(p_poll_id) then
+    raise exception 'A sequential poll''s ballots carry weights a grouping would ignore';
+  end if;
+
+  v_groups := coalesce(p_groups,
+                       case when v_poll.kind in ('groups', 'mixed_groups') then v_poll.kind_value::int end,
+                       2);
+  v_similar := coalesce(p_similar, v_poll.kind <> 'mixed_groups');
+
+  perform validate_group_count(v_groups);
+
+  drop table if exists _formed;
+  create temp table _formed on commit drop as
+  select vg.ballot_id, vg.grp, coalesce(ballot_voter_label(b), 'A voter') as name
+  from voter_groups(p_poll_id, v_groups, v_similar) vg
+  join ballots b on b.id = vg.ballot_id;
+
+  select count(*)::int into v_voters from _formed;
+
+  select jsonb_agg(jsonb_build_object(
+           'voters', coalesce((
+             select jsonb_agg(jsonb_build_object('name', f.name) order by lower(f.name), f.name)
+             from _formed f where f.grp = g), '[]'::jsonb))
+         order by g)
+  into v_out
+  from generate_series(1, v_groups) g;
+
+  -- Invitees with no ballot, named as the roster names them.
+  select coalesce(jsonb_agg(jsonb_build_object('name', coalesce(iv.voter_name, iv.name, iv.email))
+                            order by lower(coalesce(iv.voter_name, iv.name, iv.email))), '[]'::jsonb)
+  into v_left
+  from invited_voters iv
+  where iv.poll_id = p_poll_id
+    and not counting_a_group()
+    and not exists (
+      select 1 from ballots b
+      join auth.users u on u.id = b.voter_id
+      where b.poll_id = p_poll_id and lower(u.email) = iv.email);
+
+  return jsonb_build_object(
+    'groups', v_out,
+    'group_count', v_groups,
+    'similar', v_similar,
+    'voter_count', v_voters,
+    'not_grouped', v_left
+  );
+end;
+$$;
+
+
+ALTER FUNCTION "public"."poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_invite_kind"("p_poll" "public"."polls", "p_email" "text") RETURNS "text"
@@ -6168,7 +6847,7 @@ COMMENT ON FUNCTION "public"."poll_invite_kind"("p_poll" "public"."polls", "p_em
 
 
 
-CREATE OR REPLACE FUNCTION "public"."poll_invitees"("p_poll_id" "uuid") RETURNS TABLE("email" "text", "has_voted" boolean, "has_confirmed" boolean)
+CREATE OR REPLACE FUNCTION "public"."poll_invitees"("p_poll_id" "uuid") RETURNS TABLE("id" "uuid", "email" "text", "name" "text", "has_voted" boolean, "has_confirmed" boolean, "is_you" boolean)
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -6178,6 +6857,7 @@ declare
   v_is_invited boolean;
   v_show boolean;
   v_mode text;
+  v_named boolean;
 begin
   select
     p.created_by = auth.uid(),
@@ -6208,32 +6888,40 @@ begin
     raise exception 'This poll does not show who has responded';
   end if;
 
+  v_named := poll_names_voters(p_poll_id);
+
   return query
   select
-    iv.email,
+    iv.id,
+    -- The creator chose names so the group would not see the addresses;
+    -- the creator still needs them, to manage the list.
+    case when v_is_creator or not v_named then iv.email end,
+    coalesce(iv.voter_name, iv.name),
     case when v_show then exists (
       select 1 from ballots b
       join auth.users u on u.id = b.voter_id
       where b.poll_id = p_poll_id and lower(u.email) = iv.email
     ) else null::boolean end,
-    -- Held back on the same terms as has_voted, and that is the point of
-    -- putting it here rather than anywhere else: who has confirmed is a
-    -- roster, so it is the roster's setting that decides who reads it. A poll
-    -- that hides its respondents gives its creator the invite list with no
-    -- per-person state on it, exactly as it did before this column existed.
+    -- Held back on the same terms as has_voted: who has confirmed is a
+    -- roster, so it is the roster's setting that decides who reads it.
     case when v_show then exists (
       select 1 from option_confirmations oc
       join auth.users u on u.id = oc.voter_id
       where oc.poll_id = p_poll_id and lower(u.email) = iv.email
-    ) else null::boolean end
+    ) else null::boolean end,
+    iv.email = v_email
   from invited_voters iv
   where iv.poll_id = p_poll_id
-  order by iv.email;
+  order by lower(coalesce(iv.voter_name, iv.name, iv.email)), iv.email;
 end;
 $$;
 
 
 ALTER FUNCTION "public"."poll_invitees"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_invitees"("p_poll_id" "uuid") IS 'The invite list as the reader may see it: to the creator always, and to every invitee where the poll shows its respondents. On a poll that names its voters, everybody but the creator gets names and no addresses. has_voted and has_confirmed are null where the poll hides respondents.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_is_first_question"("p_poll_id" "uuid") RETURNS boolean
@@ -6278,6 +6966,7 @@ CREATE OR REPLACE FUNCTION "public"."poll_is_weighted"("p_poll_id" "uuid") RETUR
     SET "search_path" TO 'public'
     AS $$
   select exists (select 1 from ballot_given(p_poll_id) where given is not null)
+      or exists (select 1 from counted_ballots(p_poll_id) b where b.weight is not null)
 $$;
 
 
@@ -6312,6 +7001,7 @@ CREATE OR REPLACE FUNCTION "public"."poll_multiple_winners"("p_poll_id" "uuid", 
 declare
   v_ballots uuid[];
   v_given numeric[];
+  v_shares numeric[];
   v_weights numeric[];
   v_scale numeric;
   v_pool uuid[];
@@ -6331,12 +7021,16 @@ begin
   end if;
 
   -- The stars each ballot has given the winners so far, in v_ballots' order:
-  -- those it was cast with, on a sequential question, and nothing otherwise.
-  select coalesce(array_agg(id order by id), '{}'::uuid[]),
-         coalesce(array_agg(coalesce(given, 0) order by id), '{}'::numeric[]),
-         5 + coalesce(min(given), 0)
-  into v_ballots, v_given, v_scale
-  from ballot_given(p_poll_id) g(id, given);
+  -- those it was cast with, on a sequential question, and nothing otherwise;
+  -- and the weight its voter was given, on a question with weighted voters,
+  -- one otherwise. A ballot's strength is its weight times 5 / (5 + SUM).
+  select coalesce(array_agg(g.id order by g.id), '{}'::uuid[]),
+         coalesce(array_agg(coalesce(g.given, 0) order by g.id), '{}'::numeric[]),
+         coalesce(array_agg(coalesce(b.weight, 1) order by g.id), '{}'::numeric[]),
+         5 + coalesce(min(g.given), 0)
+  into v_ballots, v_given, v_shares, v_scale
+  from ballot_given(p_poll_id) g(id, given)
+  join ballots b on b.id = g.id;
 
   if coalesce(array_length(v_ballots, 1), 0) = 0 then
     raise exception 'No votes were cast in this poll';
@@ -6348,8 +7042,8 @@ begin
     and not (id = any(coalesce(p_excluded, '{}'::uuid[])));
 
   while coalesce(array_length(v_pool, 1), 0) > 0 and v_place <= poll_results_rows() loop
-    select array_agg(v_scale / (5 + g) order by ord) into v_weights
-    from unnest(v_given) with ordinality u(g, ord);
+    select array_agg(w * v_scale / (5 + g) order by ord) into v_weights
+    from unnest(v_given, v_shares) with ordinality u(g, w, ord);
 
     v_round := weighted_star_round(p_poll_id, v_pool, v_ballots, v_weights);
 
@@ -6420,6 +7114,8 @@ begin
   select count(*)::int into v_options from candidates where poll_id = p_poll_id;
 
   return case
+    -- Groups are an answer about voters, with no option in it.
+    when v_kind in ('groups', 'mixed_groups') then false
     when v_kind in ('ranking', 'multiple', 'consensus_winners') then v_options < 3
     when v_kind in ('fractional', 'budget', 'ranking_budget', 'fractional_budget', 'assignment') then v_options < 2
     else true
@@ -6429,6 +7125,23 @@ $$;
 
 
 ALTER FUNCTION "public"."poll_names_one_winner"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_names_voters"("p_poll_id" "uuid") RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select exists (
+    select 1 from invited_voters iv where iv.poll_id = p_poll_id and iv.name is not null
+  );
+$$;
+
+
+ALTER FUNCTION "public"."poll_names_voters"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_names_voters"("p_poll_id" "uuid") IS 'Whether this invite poll shows its voters by name rather than by address: whether its invitees were given names, which is all of them or none. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_outstanding_invitees"("p_poll" "public"."polls") RETURNS SETOF "text"
@@ -6609,7 +7322,7 @@ declare
   v_place int := 1;
   v_weighted boolean;
 begin
-  select count(*) into v_voted from ballots where poll_id = p_poll_id;
+  select count(*) into v_voted from counted_ballots(p_poll_id) where poll_id = p_poll_id;
 
   if v_voted = 0 then
     raise exception 'No votes were cast in this poll';
@@ -6629,7 +7342,7 @@ begin
          then trim_scale(round(coalesce(sum(s.score * w.weight), 0), 6))
          else coalesce(sum(s.score), 0) end as total
   from candidates c
-  left join scores s on s.candidate_id = c.id
+  left join counted_scores(p_poll_id) s on s.candidate_id = c.id
   left join poll_ballot_weights(p_poll_id) w on w.ballot_id = s.ballot_id
   where c.poll_id = p_poll_id
   group by c.id, c.name;
@@ -6822,7 +7535,7 @@ declare
   v_weighted boolean;
   v_strength numeric;
 begin
-  select count(*) into v_voted from ballots where poll_id = p_poll_id;
+  select count(*) into v_voted from counted_ballots(p_poll_id) where poll_id = p_poll_id;
 
   if v_voted = 0 then
     raise exception 'No votes were cast in this poll';
@@ -6844,7 +7557,7 @@ begin
                   then trim_scale(round(coalesce(sum(s.score * w.weight), 0), 6))
                   else coalesce(sum(s.score), 0) end as total
       from candidates c
-      left join scores s on s.candidate_id = c.id
+      left join counted_scores(p_poll_id) s on s.candidate_id = c.id
       left join poll_ballot_weights(p_poll_id) w on w.ballot_id = s.ballot_id
       where c.poll_id = p_poll_id
       group by c.id, c.name
@@ -6877,15 +7590,20 @@ begin
     raise exception 'A time poll cannot be counted as a sequential poll';
   end if;
 
+  -- One variant per question, and its ballots already carry weights the
+  -- sequence would multiply into.
+  if poll_weighs_voters(p_poll_id) then
+    raise exception 'A poll with weighted voters cannot be counted as a sequential poll';
+  end if;
+
   if p_kind is null or p_kind not in ('option', 'ranking', 'multiple') then
     raise exception 'Only the best option, multiple winners or proportional winners can be counted as a sequential poll';
   end if;
 
   -- The sheet's order, which is how the reader gave the N.
-  select coalesce(array_agg(b.id order by lower(coalesce(b.voter_name, u.email)), b.id), '{}'::uuid[])
+  select coalesce(array_agg(b.id order by lower(ballot_voter_label(b)), b.id), '{}'::uuid[])
   into v_ballots
   from ballots b
-  left join auth.users u on u.id = b.voter_id
   where b.poll_id = p_poll_id;
 
   if cardinality(v_ballots) = 0 then
@@ -7011,7 +7729,7 @@ declare
   v_ballots_shown boolean;
 begin
   select count(*) into v_invited from invited_voters where poll_id = p_poll_id;
-  select count(*) into v_voted from ballots where poll_id = p_poll_id;
+  select count(*) into v_voted from counted_ballots(p_poll_id) where poll_id = p_poll_id;
 
   select closed_at is not null, mode, options_edited_after_votes, votes_after_reveal,
          kind, kind_value, show_voters, schedule is not null, show_ballots
@@ -7041,7 +7759,7 @@ begin
          then trim_scale(round(coalesce(sum(s.score * w.weight), 0), 6))
          else coalesce(sum(s.score), 0) end as total
   from candidates c
-  left join scores s on s.candidate_id = c.id
+  left join counted_scores(p_poll_id) s on s.candidate_id = c.id
   left join poll_ballot_weights(p_poll_id) w on w.ballot_id = s.ballot_id
   where c.poll_id = p_poll_id
   group by c.id, c.name, c.description;
@@ -7079,8 +7797,12 @@ begin
   ) t
   where rn <= poll_results_rows();
 
-  -- Last, since the functions below build temp tables of their own.
+  -- Last, since the functions below build temp tables of their own. A
+  -- group's own tally (poll_group_count) carries none: it is one group's
+  -- STAR, read to draw that group's results, and the question's result is
+  -- about everybody.
   v_kind_result := case
+    when counting_a_group() then null
     when v_kind = 'ranking' and v_option_count >= 3 then poll_ranking(p_poll_id)
     when v_kind = 'multiple' and v_option_count >= 3 then poll_multiple_winners(p_poll_id, '{}')
     when v_kind = 'fractional' and v_option_count >= 2 then poll_fractional_winners(p_poll_id, '{}')
@@ -7102,7 +7824,17 @@ begin
     end;
   end if;
 
-  if v_kind = 'assignment' and v_option_count >= 2 and v_voters_shown then
+  -- Group formation names voters, so it is never made without them shown,
+  -- and refused only for size.
+  if v_kind in ('groups', 'mixed_groups') and v_voters_shown and not counting_a_group() then
+    begin
+      v_kind_result := poll_groups(p_poll_id, v_kind_value::int, v_kind = 'groups');
+    exception when raise_exception then
+      v_kind_result := null;
+    end;
+  end if;
+
+  if v_kind = 'assignment' and v_option_count >= 2 and v_voters_shown and not counting_a_group() then
     begin
       v_kind_result := poll_assignment(p_poll_id, '{}', null);
     exception when raise_exception then
@@ -7138,6 +7870,10 @@ begin
     'kind_value', v_kind_value,
     'kind_result', v_kind_result,
     'weighted', v_weighted,
+    -- Whether the weights are the ones the creator gave the voters rather
+    -- than a sequence's, which *More results* needs: a split counts the
+    -- one and not the other.
+    'voter_weights', poll_weighs_voters(p_poll_id),
     'voters_shown', v_voters_shown,
     -- Whether the ballots are published, so a sheet names every ballot and
     -- *More results* may offer to weigh them (poll_sequential).
@@ -7148,6 +7884,23 @@ $$;
 
 
 ALTER FUNCTION "public"."poll_tally"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select exists (
+    select 1 from carried_weights where poll_id = p_poll_id and weight is not null
+  )
+$$;
+
+
+ALTER FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") IS 'Whether this question gives its voters weights: the weighted voters variant. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_winner_name"("p_poll_id" "uuid") RETURNS "text"
@@ -7236,6 +7989,44 @@ COMMENT ON FUNCTION "public"."purge_old_polls"() IS 'Deletes every poll past its
 
 
 
+CREATE OR REPLACE FUNCTION "public"."purge_stale_anonymous_accounts"() RETURNS integer
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_deleted int;
+begin
+  with gone as (
+    delete from auth.users u
+    where u.is_anonymous
+      and u.created_at <= now() - poll_retention_window()
+      and not exists (select 1 from polls p where p.created_by = u.id)
+      and not exists (select 1 from ballots b where b.account_id = u.id)
+      and not exists (select 1 from option_confirmations oc where oc.account_id = u.id)
+    returning 1
+  )
+  select count(*)::int into v_deleted from gone;
+
+  -- What only ever pointed at them and has no foreign key to follow them
+  -- out by.
+  delete from invitations_sent i
+  where not exists (select 1 from auth.users u where u.id = i.account_id);
+
+  delete from account_carry_overs c
+  where not exists (select 1 from auth.users u where u.id = c.anon_id);
+
+  return v_deleted;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."purge_stale_anonymous_accounts"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."purge_stale_anonymous_accounts"() IS 'Deletes accounts made without signing in that are older than the retention window and own nothing: no poll, no link ballot, no confirmation. Returns how many went. Scheduled nightly by pg_cron.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."push_message"("p_poll" "public"."polls", "p_event" "text") RETURNS "jsonb"
     LANGUAGE "sql" STABLE
     SET "search_path" TO 'public'
@@ -7314,6 +8105,47 @@ ALTER FUNCTION "public"."push_subscription_valid"("p_endpoint" "text", "p_p256dh
 
 
 COMMENT ON FUNCTION "public"."push_subscription_valid"("p_endpoint" "text", "p_p256dh" "text", "p_auth" "text") IS 'Whether a browser''s push subscription is one this app will send to: an endpoint on one of the four push services, and keys of the right shape. Internal.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."recent_invitees"() RETURNS "jsonb"
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  with mine as (
+    select lower(iv.email) as email,
+           coalesce(iv.voter_name, iv.name) as name,
+           p.created_at
+    from invited_voters iv
+    join polls p on p.id = iv.poll_id
+    where auth.uid() is not null
+      and p.created_by = auth.uid()
+      and lower(iv.email) <> coalesce(lower(auth.jwt() ->> 'email'), '')
+  ),
+  latest as (
+    select email, max(created_at) as last_at
+    from mine
+    group by email
+    order by max(created_at) desc, email
+    limit 500
+  ),
+  named as (
+    select distinct on (email) email, name
+    from mine
+    where name is not null
+    order by email, created_at desc
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('email', l.email, 'name', n.name)
+                            order by l.last_at desc, l.email), '[]'::jsonb)
+  from latest l
+  left join named n using (email)
+$$;
+
+
+ALTER FUNCTION "public"."recent_invitees"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."recent_invitees"() IS 'The addresses the caller has invited to polls they made, newest first, at most 500, each with the name it was last shown under (the invitee''s own, else the creator''s; null where no poll named it). Never the caller''s own address, and never the invitees of a poll the caller did not make. Suggestions for the create form.';
 
 
 
@@ -7704,6 +8536,11 @@ begin
   join _wweights w on w.ballot_id = s.ballot_id
   join _wscale x on x.cid = s.candidate_id
   where s.candidate_id = any(p_pool);
+
+  -- The runoff and the two-way tie-break look one ballot's score for one
+  -- option up at a time, once per ballot. Without this each of those is a
+  -- scan of the whole table, and the round is quadratic in the ballots.
+  create index on _wscores (ballot_id, candidate_id);
 
   drop table if exists _wround;
   create temp table _wround on commit drop as
@@ -8361,6 +9198,72 @@ $$;
 ALTER FUNCTION "public"."set_poll_creator_email"() OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."set_voter_name"("p_poll_id" "uuid", "p_name" "text") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_email text := lower(auth.jwt() ->> 'email');
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_poll polls;
+  v_question uuid;
+begin
+  perform lock_poll(p_poll_id);
+
+  select * into v_poll from polls where id = p_poll_id;
+
+  if not found or v_poll.mode <> 'invite' or not exists (
+    select 1 from invited_voters iv where iv.poll_id = p_poll_id and iv.email = v_email
+  ) then
+    raise exception 'Poll not found';
+  end if;
+
+  if not poll_names_voters(p_poll_id) then
+    raise exception 'This poll shows its voters by email address, so they are not given names';
+  end if;
+
+  -- The window a vote can change in, and for the same reason: a name is part
+  -- of what a published sheet says, and the sheet is out with the results.
+  if v_poll.closed_at is not null or poll_results_revealed(v_poll) then
+    raise exception 'This poll has finished, so names can no longer be changed';
+  end if;
+
+  if v_name is null then
+    raise exception 'Enter your name so the group can see who has voted';
+  end if;
+
+  perform validate_invitee_name(p_poll_id, v_name, v_email);
+
+  -- Unchanged is nothing: no write, and no signal to everybody watching.
+  if exists (
+    select 1 from invited_voters iv
+    where iv.poll_id = p_poll_id and iv.email = v_email
+      and coalesce(iv.voter_name, iv.name) = v_name
+  ) then
+    return;
+  end if;
+
+  update invited_voters
+  set voter_name = v_name
+  where email = v_email
+    and poll_id in (select q.id from poll_group_members(v_poll) q);
+
+  -- No trigger announces an update of the list, so this does: the roster of
+  -- every question shows the name.
+  for v_question in select q.id from poll_group_members(v_poll) q loop
+    perform broadcast_poll_change(v_question);
+  end loop;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."set_voter_name"("p_poll_id" "uuid", "p_name" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."set_voter_name"("p_poll_id" "uuid", "p_name" "text") IS 'The caller, an invitee of a poll that shows its voters by name, gives the name they are shown under, on every question of the poll, in place of the one the creator gave. Until the poll finishes.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."settle_winner"("p_poll_id" "uuid") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -8512,7 +9415,7 @@ begin
     coalesce(sum(s.score), 0)::int as total,
     (count(*) filter (where s.score = 5))::int as five_stars
   from candidates c
-  left join scores s on s.candidate_id = c.id
+  left join counted_scores(p_poll_id) s on s.candidate_id = c.id
   where c.poll_id = p_poll_id
     and c.id = any(p_pool)
   group by c.id, c.name;
@@ -8550,7 +9453,7 @@ begin
           select
             coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_a), 0) as a_score,
             coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_b), 0) as b_score
-          from ballots bal
+          from counted_ballots(p_poll_id) bal
           where bal.poll_id = p_poll_id
         ) v;
 
@@ -8670,7 +9573,7 @@ begin
       bal.id,
       coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_a), 0) as a_score,
       coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_b), 0) as b_score
-    from ballots bal
+    from counted_ballots(p_poll_id) bal
     where bal.poll_id = p_poll_id
   ) t;
 
@@ -8733,6 +9636,7 @@ declare
   v_score int;
   v_candidate_count int;
   v_given numeric;
+  v_weight numeric;
 begin
   perform lock_poll(p_poll_id);
 
@@ -8771,10 +9675,13 @@ begin
   end if;
 
   -- An invitee is known by their address, so a sequential question finds
-  -- their earlier weight without asking.
+  -- their earlier weight without asking, and a question with weighted
+  -- voters the weight they were given.
   v_given := claim_carried_weight(p_poll_id, lower(auth.jwt() ->> 'email'));
+  v_weight := claim_voter_weight(p_poll_id, lower(auth.jwt() ->> 'email'));
 
-  insert into ballots (poll_id, voter_id, given) values (p_poll_id, auth.uid(), v_given)
+  insert into ballots (poll_id, voter_id, given, weight)
+  values (p_poll_id, auth.uid(), v_given, v_weight)
   returning id into v_ballot_id;
 
   for v_item in select * from jsonb_array_elements(p_scores)
@@ -8914,6 +9821,49 @@ COMMENT ON FUNCTION "public"."unconfirm_options"("p_poll_id" "uuid") IS 'Takes b
 
 
 
+CREATE OR REPLACE FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "text") RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_email text := lower(trim(coalesce(p_email, '')));
+begin
+  perform lock_poll(p_poll_id);
+
+  select * into v_poll from polls where id = p_poll_id and created_by = auth.uid();
+
+  if not found then
+    raise exception 'Poll not found';
+  end if;
+
+  -- One statement, so the triggers that reconcile the poll afterwards -- the
+  -- winner, the results notice -- see the list as it ends up rather than
+  -- part-way. guard_invitee_changes refuses the lot if they have voted in
+  -- any question: a ballot that is counted cannot be honestly un-counted,
+  -- and somebody left on the questions they answered and off the rest is the
+  -- lopsided list this function exists to prevent.
+  delete from invited_voters
+  where poll_id in (select q.id from poll_group_members(v_poll) q)
+    and email = v_email;
+
+  -- Their weight goes with them, so inviting them again asks for one afresh.
+  -- They had not voted (the guard above), so the row was unclaimed.
+  delete from carried_weights
+  where poll_id in (select q.id from poll_group_members(v_poll) q)
+    and lower(voter) = v_email
+    and weight is not null;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "text") IS 'Takes one address off the creator''s own poll, on every question of it. Refused whole if they have voted in any question.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."validate_amount"("p_value" numeric, "p_what" "text") RETURNS "void"
     LANGUAGE "plpgsql" IMMUTABLE
     SET "search_path" TO 'public'
@@ -8945,6 +9895,55 @@ $$;
 ALTER FUNCTION "public"."validate_calendar_kind"("p_kind" "text", "p_question" integer) OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."validate_group_count"("p_value" numeric, "p_which" "text" DEFAULT ''::"text") RETURNS "void"
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  if p_value <> trunc(p_value) or p_value < 2 or p_value > poll_results_rows() then
+    raise exception '%', format('Choose from 2 to %s groups%s', poll_results_rows(), p_which);
+  end if;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."validate_group_count"("p_value" numeric, "p_which" "text") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."validate_invitee_name"("p_poll_id" "uuid", "p_name" "text", "p_email" "text") RETURNS "void"
+    LANGUAGE "plpgsql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  if p_name is null or p_name = '' then
+    raise exception 'Give every voter a name';
+  end if;
+
+  if length(p_name) > 60 then
+    raise exception 'The name "%" is too long', p_name;
+  end if;
+
+  -- A roster of two Sams cannot say which one has voted. Everybody's name
+  -- as the roster shows it, apart from the person being named.
+  if exists (
+    select 1 from invited_voters iv
+    where iv.poll_id = p_poll_id
+      and iv.email <> p_email
+      and lower(coalesce(iv.voter_name, iv.name)) = lower(p_name)
+  ) then
+    raise exception 'Somebody in this poll is already called "%". Add a last initial to tell them apart.', p_name;
+  end if;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."validate_invitee_name"("p_poll_id" "uuid", "p_name" "text", "p_email" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."validate_invitee_name"("p_poll_id" "uuid", "p_name" "text", "p_email" "text") IS 'Refuses a name the roster could not show: blank, too long, or already somebody else''s in this poll. Internal: the one place the creator''s names and the invitees'' own are held to the same rules.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."validate_kind"("p_kind" "text", "p_value" numeric, "p_question" integer DEFAULT NULL::integer) RETURNS "void"
     LANGUAGE "plpgsql" IMMUTABLE
     SET "search_path" TO 'public'
@@ -8952,7 +9951,7 @@ CREATE OR REPLACE FUNCTION "public"."validate_kind"("p_kind" "text", "p_value" n
 declare
   v_which text := case when p_question is null then '' else format(' on question %s', p_question) end;
 begin
-  if p_kind is null or p_kind not in ('option', 'ranking', 'multiple', 'fractional', 'consensus', 'budget', 'ranking_budget', 'fractional_budget', 'assignment', 'consensus_winners') then
+  if p_kind is null or p_kind not in ('option', 'ranking', 'multiple', 'fractional', 'consensus', 'budget', 'ranking_budget', 'fractional_budget', 'assignment', 'consensus_winners', 'groups', 'mixed_groups') then
     raise exception 'Unknown poll kind%', v_which;
   end if;
 
@@ -8972,6 +9971,14 @@ begin
     return;
   end if;
 
+  if p_kind in ('groups', 'mixed_groups') then
+    if p_value is null then
+      raise exception 'Say how many groups to form%', v_which;
+    end if;
+    perform validate_group_count(p_value, v_which);
+    return;
+  end if;
+
   if p_value is null then
     return;
   end if;
@@ -8982,7 +9989,7 @@ begin
   end if;
 
   if p_kind not in ('ranking', 'multiple') then
-    raise exception 'Only multiple winners, proportional winners, consensus winners, a budget poll or an option assignment takes a number%', v_which;
+    raise exception 'Only multiple winners, proportional winners, consensus winners, a budget poll, an option assignment or group formation takes a number%', v_which;
   end if;
 
   if p_value <> trunc(p_value) or p_value < 2 or p_value > poll_results_rows() then
@@ -9103,6 +10110,25 @@ COMMENT ON FUNCTION "public"."validate_schedule"("p_schedule" "jsonb") IS 'Raise
 
 
 
+CREATE OR REPLACE FUNCTION "public"."validate_voter_weight"("p_value" numeric, "p_what" "text") RETURNS "void"
+    LANGUAGE "plpgsql" IMMUTABLE
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  if p_value is null or p_value <= 0 or p_value > 1000000000 or p_value <> round(p_value, 2) then
+    raise exception '% must be more than 0 and at most 1,000,000,000, to two decimal places', p_what;
+  end if;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."validate_voter_weight"("p_value" numeric, "p_what" "text") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."validate_voter_weight"("p_value" numeric, "p_what" "text") IS 'Refuses a voter''s weight that is not above 0, is over 1,000,000,000, or has more than two decimal places, naming what it was. carried_weights_weight_ck holds the table to the same.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."validate_winner_count"("p_value" numeric, "p_which" "text" DEFAULT ''::"text") RETURNS "void"
     LANGUAGE "plpgsql" IMMUTABLE
     SET "search_path" TO 'public'
@@ -9116,6 +10142,275 @@ $$;
 
 
 ALTER FUNCTION "public"."validate_winner_count"("p_value" numeric, "p_which" "text") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."voter_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) RETURNS TABLE("ballot_id" "uuid", "grp" integer)
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_ids uuid[];
+  n int;
+  m int;
+  k int := p_groups;
+  v_filled int;
+  v_d int[];
+  v_size int[];
+  v_g int[];
+  v_cnt int[];
+  v_c bigint[];
+  v_seeds int[];
+  v_best int[];
+  v_best_w bigint;
+  v_w bigint;
+  v_starts int;
+  v_sign int := case when p_similar then 1 else -1 end;
+  v_delta bigint;
+  v_far bigint;
+  v_near bigint;
+  v_pick int;
+  v_improved boolean;
+  v_passes int;
+  r int; t int; i int; j int; x int; a int; b int;
+  v_di int; v_dj int;
+  v_pair record;
+begin
+  perform validate_group_count(p_groups);
+
+  select coalesce(array_agg(cb.id order by md5(p_poll_id::text || cb.id::text), cb.id), '{}'::uuid[])
+  into v_ids
+  from counted_ballots(p_poll_id) cb;
+
+  n := cardinality(v_ids);
+  if n = 0 then
+    raise exception 'No votes were cast in this poll';
+  end if;
+
+  -- The distances compare every voter with every voter over every option,
+  -- and each pass of the search every two voters, so the work grows with the
+  -- voters squared and, more slowly, with the options. Measured locally, the
+  -- largest polls allowed answer in under two seconds: 500 voters on
+  -- up to 150 options, or 400 on 500.
+  select count(*)::int into m from candidates where poll_id = p_poll_id;
+  if n > 500 or n::bigint * n * (m + 50) > 90000000 then
+    raise exception 'This poll has too many ballots to form groups from';
+  end if;
+
+  -- Each voter's ballot as five masks over the options, mask t holding the
+  -- options they gave t stars or more. Two voters differ by d stars on an
+  -- option exactly when d of their masks differ there, so with x_t the
+  -- options where mask t differs, the sum over options of d squared is
+  -- sum(|x_t|) + 2 * sum over t < u of |x_t & x_u|: a few bit counts a pair
+  -- rather than a sum over every option.
+  drop table if exists _gvoter;
+  create temp table _gvoter on commit drop as
+  select v.bid, v.i::int as i from unnest(v_ids) with ordinality v(bid, i);
+
+  drop table if exists _gscore;
+  create temp table _gscore on commit drop as
+  select s.ballot_id, s.candidate_id, s.score
+  from scores s
+  where s.ballot_id = any(v_ids);
+
+  analyze _gvoter;
+  analyze _gscore;
+
+  drop table if exists _gmask;
+  create temp table _gmask on commit drop as
+  select v.i,
+         string_agg(case when coalesce(s.score, 0) >= 1 then '1' else '0' end, '' order by c.id)::varbit as t1,
+         string_agg(case when coalesce(s.score, 0) >= 2 then '1' else '0' end, '' order by c.id)::varbit as t2,
+         string_agg(case when coalesce(s.score, 0) >= 3 then '1' else '0' end, '' order by c.id)::varbit as t3,
+         string_agg(case when coalesce(s.score, 0) >= 4 then '1' else '0' end, '' order by c.id)::varbit as t4,
+         string_agg(case when coalesce(s.score, 0) >= 5 then '1' else '0' end, '' order by c.id)::varbit as t5
+  from _gvoter v
+  cross join candidates c
+  left join _gscore s on s.ballot_id = v.bid and s.candidate_id = c.id
+  where c.poll_id = p_poll_id
+  group by v.i;
+
+  -- Each pair once, then both ways round.
+  drop table if exists _gdist;
+  create temp table _gdist on commit drop as
+  select p.i, p.j,
+         (bit_count(p.x1) + bit_count(p.x2) + bit_count(p.x3) + bit_count(p.x4) + bit_count(p.x5)
+          + 2 * (bit_count(p.x1 & p.x2) + bit_count(p.x1 & p.x3) + bit_count(p.x1 & p.x4)
+                 + bit_count(p.x1 & p.x5) + bit_count(p.x2 & p.x3) + bit_count(p.x2 & p.x4)
+                 + bit_count(p.x2 & p.x5) + bit_count(p.x3 & p.x4) + bit_count(p.x3 & p.x5)
+                 + bit_count(p.x4 & p.x5)))::int as d
+  from (
+    select a1.i, a2.i as j,
+           a1.t1 # a2.t1 as x1, a1.t2 # a2.t2 as x2, a1.t3 # a2.t3 as x3,
+           a1.t4 # a2.t4 as x4, a1.t5 # a2.t5 as x5
+    from _gmask a1 join _gmask a2 on a2.i > a1.i
+  ) p;
+
+  select array_agg(w.d order by w.a, w.b)
+  into v_d
+  from (
+    select gd.i as a, gd.j as b, gd.d from _gdist gd
+    union all select gd.j, gd.i, gd.d from _gdist gd
+    union all select g, g, 0 from generate_series(1, n) g
+  ) w;
+
+  -- As even as can be, larger first; more groups than voters leaves some empty.
+  select array_agg(n / k + case when g <= n % k then 1 else 0 end order by g)
+  into v_size
+  from generate_series(1, k) g;
+  v_filled := least(k, n);
+
+  -- Fewer starts as the search grows, and never more than there are voters.
+  v_starts := least(n, 8, greatest(1, 400000 / (n * n)));
+
+  for r in 1 .. v_starts loop
+    v_g := array_fill(0, array[n]);
+    v_cnt := array_fill(0, array[k]);
+
+    if p_similar then
+      -- Seeds as far apart as can be, beginning from this start's voter.
+      v_seeds := array[r];
+      for t in 2 .. v_filled loop
+        v_pick := null;
+        v_far := -1;
+        for i in 1 .. n loop
+          continue when i = any(v_seeds);
+          v_near := null;
+          foreach x in array v_seeds loop
+            v_di := v_d[(i - 1) * n + x];
+            if v_near is null or v_di < v_near then
+              v_near := v_di;
+            end if;
+          end loop;
+          if v_near > v_far then
+            v_far := v_near;
+            v_pick := i;
+          end if;
+        end loop;
+        v_seeds := v_seeds || v_pick;
+      end loop;
+
+      for t in 1 .. v_filled loop
+        v_g[v_seeds[t]] := t;
+        v_cnt[t] := 1;
+      end loop;
+
+      -- Everybody else to the nearest seed with room, nearest first.
+      for v_pair in
+        select p.i, q.t
+        from generate_series(1, n) p(i)
+        cross join generate_series(1, v_filled) q(t)
+        order by v_d[(p.i - 1) * n + v_seeds[q.t]], p.i, q.t
+      loop
+        i := v_pair.i;
+        t := v_pair.t;
+        continue when v_g[i] <> 0 or v_cnt[t] >= v_size[t];
+        v_g[i] := t;
+        v_cnt[t] := v_cnt[t] + 1;
+      end loop;
+    else
+      -- Dealt round in this start's own order, so the first groups get the
+      -- one extra voter each, as v_size says.
+      t := 0;
+      for v_pair in
+        select v.i::int as i
+        from unnest(v_ids) with ordinality v(bid, i)
+        order by md5(r::text || p_poll_id::text || v.bid::text), v.bid
+      loop
+        v_g[v_pair.i] := t % k + 1;
+        v_cnt[t % k + 1] := v_cnt[t % k + 1] + 1;
+        t := t + 1;
+      end loop;
+    end if;
+
+    -- How far each voter is from each group, all told.
+    v_c := array_fill(0::bigint, array[n * k]);
+    for i in 1 .. n loop
+      for j in 1 .. n loop
+        x := (i - 1) * k + v_g[j];
+        v_c[x] := v_c[x] + v_d[(i - 1) * n + j];
+      end loop;
+    end loop;
+
+    v_passes := 0;
+    loop
+      v_improved := false;
+      v_passes := v_passes + 1;
+
+      for i in 1 .. n - 1 loop
+        for j in i + 1 .. n loop
+          a := v_g[i];
+          b := v_g[j];
+          continue when a = b;
+          v_delta := v_c[(i - 1) * k + b] - v_c[(i - 1) * k + a]
+                   + v_c[(j - 1) * k + a] - v_c[(j - 1) * k + b]
+                   - 2 * v_d[(i - 1) * n + j];
+          if v_sign * v_delta < 0 then
+            for x in 1 .. n loop
+              v_di := v_d[(x - 1) * n + i];
+              v_dj := v_d[(x - 1) * n + j];
+              v_c[(x - 1) * k + a] := v_c[(x - 1) * k + a] + v_dj - v_di;
+              v_c[(x - 1) * k + b] := v_c[(x - 1) * k + b] + v_di - v_dj;
+            end loop;
+            v_g[i] := b;
+            v_g[j] := a;
+            v_improved := true;
+          end if;
+        end loop;
+      end loop;
+
+      for i in 1 .. n loop
+        for b in 1 .. k loop
+          a := v_g[i];
+          continue when a = b or v_cnt[a] <> v_cnt[b] + 1;
+          v_delta := v_c[(i - 1) * k + b] - v_c[(i - 1) * k + a];
+          if v_sign * v_delta < 0 then
+            for x in 1 .. n loop
+              v_di := v_d[(x - 1) * n + i];
+              v_c[(x - 1) * k + a] := v_c[(x - 1) * k + a] - v_di;
+              v_c[(x - 1) * k + b] := v_c[(x - 1) * k + b] + v_di;
+            end loop;
+            v_g[i] := b;
+            v_cnt[a] := v_cnt[a] - 1;
+            v_cnt[b] := v_cnt[b] + 1;
+            v_improved := true;
+          end if;
+        end loop;
+      end loop;
+
+      exit when not v_improved or v_passes >= 30;
+    end loop;
+
+    v_w := 0;
+    for i in 1 .. n loop
+      v_w := v_w + v_c[(i - 1) * k + v_g[i]];
+    end loop;
+
+    if r = 1 or v_sign * (v_w - v_best_w) < 0 then
+      v_best := v_g;
+      v_best_w := v_w;
+    end if;
+  end loop;
+
+  -- Numbered as shown: largest first, then by the first voter's name.
+  return query
+  with placed as (
+    select v.bid, v_best[v.i::int] as g, lower(coalesce(ballot_voter_label(bl), 'A voter')) as label
+    from unnest(v_ids) with ordinality v(bid, i)
+    join ballots bl on bl.id = v.bid
+  ),
+  ranked as (
+    select g, row_number() over (order by count(*) desc, min(label), g)::int as shown
+    from placed
+    group by g
+  )
+  select p.bid, r2.shown
+  from placed p
+  join ranked r2 on r2.g = p.g;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."voter_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."wants_email"("p_email" "text") RETURNS boolean
@@ -9182,36 +10477,6 @@ COMMENT ON TABLE "public"."account_carry_overs" IS 'Tickets an anonymous account
 
 
 
-CREATE TABLE IF NOT EXISTS "public"."ballots" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "poll_id" "uuid" NOT NULL,
-    "voter_id" "uuid",
-    "submitted_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "voter_name" "text",
-    "voter_key" "text",
-    "revised_at" timestamp with time zone,
-    "account_id" "uuid",
-    "given" numeric,
-    CONSTRAINT "ballots_given_ck" CHECK ((("given" IS NULL) OR ("given" >= (0)::numeric))),
-    CONSTRAINT "ballots_one_owner_ck" CHECK ((("voter_id" IS NULL) OR ("account_id" IS NULL)))
-);
-
-
-ALTER TABLE "public"."ballots" OWNER TO "postgres";
-
-
-COMMENT ON COLUMN "public"."ballots"."revised_at" IS 'When this ballot was last changed, or null if it never was. The scores are overwritten in place, so this is the only trace a revision leaves -- there is no history of what was scored before, which is the same secret ballot the poll promised when it was cast.';
-
-
-
-COMMENT ON COLUMN "public"."ballots"."account_id" IS 'The account that cast this ballot through a share link, when somebody was signed in. Null on every invite ballot (which carries voter_id instead) and on an open ballot cast signed out. Read only by the open_poll_* functions, to hand a signed-in voter their own ballot on any device.';
-
-
-
-COMMENT ON COLUMN "public"."ballots"."given" IS 'On a sequential question, the stars this ballot''s voter had given earlier winners when it was cast: the carried row it claimed, or the newcomer''s share (newcomer_given). Its weight is 5 / (5 + given). Null on every ballot of a question that is not sequential. Fixed at casting; a revision does not move it.';
-
-
-
 CREATE TABLE IF NOT EXISTS "public"."candidates" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "poll_id" "uuid" NOT NULL,
@@ -9238,17 +10503,20 @@ CREATE TABLE IF NOT EXISTS "public"."carried_weights" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "poll_id" "uuid" NOT NULL,
     "voter" "text" NOT NULL,
-    "given" numeric NOT NULL,
+    "given" numeric,
     "claimed" boolean DEFAULT false NOT NULL,
+    "weight" numeric,
     CONSTRAINT "carried_weights_given_ck" CHECK ((("given" >= (0)::numeric) AND ("given" <= (10000)::numeric))),
-    CONSTRAINT "carried_weights_voter_ck" CHECK ((("length"("voter") >= 1) AND ("length"("voter") <= 320)))
+    CONSTRAINT "carried_weights_one_number_ck" CHECK ((("given" IS NULL) <> ("weight" IS NULL))),
+    CONSTRAINT "carried_weights_voter_ck" CHECK ((("length"("voter") >= 1) AND ("length"("voter") <= 320))),
+    CONSTRAINT "carried_weights_weight_ck" CHECK ((("weight" IS NULL) OR (("weight" > (0)::numeric) AND ("weight" <= (1000000000)::numeric) AND ("weight" = "round"("weight", 2)))))
 );
 
 
 ALTER TABLE "public"."carried_weights" OWNER TO "postgres";
 
 
-COMMENT ON TABLE "public"."carried_weights" IS 'The voters a sequential question remembers from earlier polls, each with the stars it gave their winners (given). A name on an open poll, a lowercased address on an invite poll. Written only by create_poll and create_poll_group; claimed by the first ballot that matches it. RLS on, no policies, no grants: which rows are claimed would be a list of who has voted.';
+COMMENT ON TABLE "public"."carried_weights" IS 'The voters a question lists, each with one number: on a sequential question the stars it gave earlier winners (given), on a question with weighted voters its weight (weight). A name on an open poll, a lowercased address on an invite poll. Written by create_poll and create_poll_group, and by invite_voter and uninvite_voter for a weight; claimed by the first ballot that matches it, and let go again when an open ballot''s name is changed away from it. RLS on, no policies, no grants: which rows are claimed would be a list of who has voted.';
 
 
 
@@ -9285,11 +10553,23 @@ COMMENT ON TABLE "public"."invitations_sent" IS 'How many invitations each accou
 CREATE TABLE IF NOT EXISTS "public"."invited_voters" (
     "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     "poll_id" "uuid" NOT NULL,
-    "email" "text" NOT NULL
+    "email" "text" NOT NULL,
+    "name" "text",
+    "voter_name" "text",
+    CONSTRAINT "invited_voters_name_ck" CHECK ((("name" IS NULL) OR (("name" = "btrim"("name")) AND (("length"("name") >= 1) AND ("length"("name") <= 60))))),
+    CONSTRAINT "invited_voters_voter_name_ck" CHECK ((("voter_name" IS NULL) OR (("voter_name" = "btrim"("voter_name")) AND (("length"("voter_name") >= 1) AND ("length"("voter_name") <= 60)))))
 );
 
 
 ALTER TABLE "public"."invited_voters" OWNER TO "postgres";
+
+
+COMMENT ON COLUMN "public"."invited_voters"."name" IS 'The name the creator gave this invitee, on a poll that shows its voters by name. Every invitee of such a poll has one; no invitee of any other poll does. See poll_names_voters.';
+
+
+
+COMMENT ON COLUMN "public"."invited_voters"."voter_name" IS 'The name the invitee gave themselves, from the name box on the ballot or the confirmation. Shown in place of name. See set_voter_name.';
+
 
 
 CREATE TABLE IF NOT EXISTS "public"."notification_settings" (
@@ -9372,18 +10652,6 @@ ALTER TABLE "public"."removed_polls" OWNER TO "postgres";
 
 COMMENT ON TABLE "public"."removed_polls" IS 'The polls each account has taken off its own list. Read by list_polls, to page around them, and by poll_email_audience, to stop telling that account about them; by nothing else. The poll is keyed by its list row, a group''s first question.';
 
-
-
-CREATE TABLE IF NOT EXISTS "public"."scores" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "ballot_id" "uuid" NOT NULL,
-    "candidate_id" "uuid" NOT NULL,
-    "score" smallint NOT NULL,
-    CONSTRAINT "scores_score_check" CHECK ((("score" >= 0) AND ("score" <= 5)))
-);
-
-
-ALTER TABLE "public"."scores" OWNER TO "postgres";
 
 
 ALTER TABLE ONLY "public"."account_carry_overs"
@@ -9691,7 +10959,7 @@ ALTER TABLE ONLY "public"."ballots"
 
 
 ALTER TABLE ONLY "public"."ballots"
-    ADD CONSTRAINT "ballots_voter_id_fkey" FOREIGN KEY ("voter_id") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "ballots_voter_id_fkey" FOREIGN KEY ("voter_id") REFERENCES "auth"."users"("id") ON DELETE SET NULL;
 
 
 
@@ -9731,7 +10999,7 @@ ALTER TABLE ONLY "public"."option_confirmations"
 
 
 ALTER TABLE ONLY "public"."option_confirmations"
-    ADD CONSTRAINT "option_confirmations_voter_id_fkey" FOREIGN KEY ("voter_id") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "option_confirmations_voter_id_fkey" FOREIGN KEY ("voter_id") REFERENCES "auth"."users"("id") ON DELETE CASCADE;
 
 
 
@@ -9741,7 +11009,7 @@ ALTER TABLE ONLY "public"."poll_push_watches"
 
 
 ALTER TABLE ONLY "public"."polls"
-    ADD CONSTRAINT "polls_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "auth"."users"("id");
+    ADD CONSTRAINT "polls_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "auth"."users"("id") ON DELETE CASCADE;
 
 
 
@@ -9805,14 +11073,6 @@ ALTER TABLE "public"."invitations_sent" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."invited_voters" ENABLE ROW LEVEL SECURITY;
-
-
-CREATE POLICY "invited_voters_delete" ON "public"."invited_voters" FOR DELETE USING ("public"."is_poll_creator"("poll_id"));
-
-
-
-CREATE POLICY "invited_voters_insert" ON "public"."invited_voters" FOR INSERT WITH CHECK ("public"."is_poll_creator"("poll_id"));
-
 
 
 CREATE POLICY "invited_voters_select" ON "public"."invited_voters" FOR SELECT USING ((("email" = "lower"(("auth"."jwt"() ->> 'email'::"text"))) OR "public"."is_poll_creator"("poll_id")));
@@ -10058,6 +11318,10 @@ REVOKE ALL ON FUNCTION "public"."announce"("p_topic" "text", "p_event" "text") F
 
 
 
+REVOKE ALL ON FUNCTION "public"."apply_invitee_names"("p_poll_id" "uuid", "p_names" "jsonb") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."assert_collecting_options"("p_poll" "public"."polls") FROM PUBLIC;
 
 
@@ -10079,6 +11343,16 @@ REVOKE ALL ON FUNCTION "public"."ballot_given"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 REVOKE ALL ON FUNCTION "public"."ballot_sheet"("p_poll_id" "uuid", "p_named" boolean) FROM PUBLIC;
+
+
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "anon";
+GRANT SELECT,REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "authenticated";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballots") FROM PUBLIC;
 
 
 
@@ -10104,6 +11378,10 @@ REVOKE ALL ON FUNCTION "public"."claim_carried_weight"("p_poll_id" "uuid", "p_vo
 
 
 
+REVOKE ALL ON FUNCTION "public"."claim_voter_weight"("p_poll_id" "uuid", "p_voter" "text") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."clear_confirmation_for_uninvited"() FROM PUBLIC;
 
 
@@ -10126,13 +11404,31 @@ REVOKE ALL ON FUNCTION "public"."consensus_set_search"("p_voters" integer, "p_se
 
 
 
-REVOKE ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[]) FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[]) TO "authenticated";
+REVOKE ALL ON FUNCTION "public"."counted_ballots"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 
-REVOKE ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean) FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean) TO "authenticated";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "anon";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "authenticated";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."counted_scores"("p_poll_id" "uuid") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."counting_a_group"() FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") TO "authenticated";
 
 
 
@@ -10205,6 +11501,16 @@ GRANT ALL ON FUNCTION "public"."get_poll_fractional_winners"("p_poll_id" "uuid",
 
 
 
+REVOKE ALL ON FUNCTION "public"."get_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."get_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."get_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."get_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."get_poll_multiple_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."get_poll_multiple_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[]) TO "authenticated";
 
@@ -10230,6 +11536,11 @@ GRANT ALL ON FUNCTION "public"."get_poll_sequential"("p_poll_id" "uuid", "p_kind
 
 
 
+REVOKE ALL ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."guard_anonymous_polls"() FROM PUBLIC;
 
 
@@ -10247,6 +11558,11 @@ REVOKE ALL ON FUNCTION "public"."insert_options"("p_poll" "public"."polls", "p_o
 
 
 REVOKE ALL ON FUNCTION "public"."insert_poll_row"("p_title" "text", "p_description" "text", "p_question_title" "text", "p_options" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_group_id" "uuid", "p_question_position" integer, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric) FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."invite_voter"("p_poll_id" "uuid", "p_email" "text", "p_name" "text", "p_weight" numeric) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."invite_voter"("p_poll_id" "uuid", "p_email" "text", "p_name" "text", "p_weight" numeric) TO "authenticated";
 
 
 
@@ -10375,6 +11691,18 @@ GRANT ALL ON FUNCTION "public"."open_poll_fractional_winners"("p_poll_id" "uuid"
 REVOKE ALL ON FUNCTION "public"."open_poll_group"("p_poll_id" "uuid") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."open_poll_group"("p_poll_id" "uuid") TO "anon";
 GRANT ALL ON FUNCTION "public"."open_poll_group"("p_poll_id" "uuid") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."open_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."open_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") TO "anon";
+GRANT ALL ON FUNCTION "public"."open_poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."open_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."open_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) TO "anon";
+GRANT ALL ON FUNCTION "public"."open_poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) TO "authenticated";
 
 
 
@@ -10539,7 +11867,15 @@ GRANT ALL ON FUNCTION "public"."poll_group"("p_poll_id" "uuid") TO "authenticate
 
 
 
+REVOKE ALL ON FUNCTION "public"."poll_group_count"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean, "p_group" integer, "p_count" "text", "p_args" "jsonb") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."poll_group_members"("p_poll" "public"."polls") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."poll_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) FROM PUBLIC;
 
 
 
@@ -10574,6 +11910,10 @@ REVOKE ALL ON FUNCTION "public"."poll_multiple_winners"("p_poll_id" "uuid", "p_e
 
 
 REVOKE ALL ON FUNCTION "public"."poll_names_one_winner"("p_poll_id" "uuid") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."poll_names_voters"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 
@@ -10640,11 +11980,19 @@ REVOKE ALL ON FUNCTION "public"."poll_tally"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 
+REVOKE ALL ON FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."poll_winner_name"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 
 REVOKE ALL ON FUNCTION "public"."purge_old_polls"() FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."purge_stale_anonymous_accounts"() FROM PUBLIC;
 
 
 
@@ -10657,6 +12005,11 @@ REVOKE ALL ON FUNCTION "public"."push_poll"("p_poll" "public"."polls", "p_event"
 
 
 REVOKE ALL ON FUNCTION "public"."push_subscription_valid"("p_endpoint" "text", "p_p256dh" "text", "p_auth" "text") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."recent_invitees"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."recent_invitees"() TO "authenticated";
 
 
 
@@ -10744,6 +12097,11 @@ GRANT ALL ON FUNCTION "public"."set_notification_settings"("p_email" boolean, "p
 
 
 
+REVOKE ALL ON FUNCTION "public"."set_voter_name"("p_poll_id" "uuid", "p_name" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."set_voter_name"("p_poll_id" "uuid", "p_name" "text") TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."settle_winner"("p_poll_id" "uuid") FROM PUBLIC;
 
 
@@ -10780,11 +12138,24 @@ GRANT ALL ON FUNCTION "public"."unconfirm_options"("p_poll_id" "uuid") TO "authe
 
 
 
+REVOKE ALL ON FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "text") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "text") TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."validate_amount"("p_value" numeric, "p_what" "text") FROM PUBLIC;
 
 
 
 REVOKE ALL ON FUNCTION "public"."validate_calendar_kind"("p_kind" "text", "p_question" integer) FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."validate_group_count"("p_value" numeric, "p_which" "text") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."validate_invitee_name"("p_poll_id" "uuid", "p_name" "text", "p_email" "text") FROM PUBLIC;
 
 
 
@@ -10796,7 +12167,15 @@ REVOKE ALL ON FUNCTION "public"."validate_per_voter"("p_value" numeric, "p_which
 
 
 
+REVOKE ALL ON FUNCTION "public"."validate_voter_weight"("p_value" numeric, "p_what" "text") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."validate_winner_count"("p_value" numeric, "p_which" "text") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."voter_groups"("p_poll_id" "uuid", "p_groups" integer, "p_similar" boolean) FROM PUBLIC;
 
 
 
@@ -10839,18 +12218,14 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."account_carry_over
 
 
 
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "anon";
-GRANT SELECT,REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "authenticated";
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."ballots" TO "service_role";
-
-
-
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."candidates" TO "anon";
 GRANT SELECT,REFERENCES,DELETE,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."candidates" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."candidates" TO "service_role";
 
 
 
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."carried_weights" TO "anon";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."carried_weights" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."carried_weights" TO "service_role";
 
 
@@ -10861,12 +12236,14 @@ GRANT ALL ON TABLE "public"."contact_messages" TO "service_role";
 
 
 
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invitations_sent" TO "anon";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invitations_sent" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invitations_sent" TO "service_role";
 
 
 
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invited_voters" TO "anon";
-GRANT SELECT,INSERT,REFERENCES,DELETE,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invited_voters" TO "authenticated";
+GRANT SELECT,REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invited_voters" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."invited_voters" TO "service_role";
 
 
@@ -10898,12 +12275,6 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."push_subscriptions
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "anon";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "service_role";
-
-
-
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "anon";
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "authenticated";
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."scores" TO "service_role";
 
 
 
