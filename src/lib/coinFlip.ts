@@ -39,7 +39,7 @@
  *
  * **The pair is sorted before it is hashed**, so the answer cannot depend on
  * the order the tally happened to list them in. `finalists` is an array out of
- * `star_round` and every caller is free to read it either way round; one tie
+ * `poll_round` and every caller is free to read it either way round; one tie
  * has to mean one seed however it is presented.
  */
 export function coinFlip(pollId: string, a: string, b: string): string {

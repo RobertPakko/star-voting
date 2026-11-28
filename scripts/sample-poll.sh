@@ -49,7 +49,7 @@ fi
  * What the public voting page's RPCs answer about the About page's sample
  * poll, recorded against a throwaway database built from the migrations. The
  * tally, the tie-breaks and the full ranking in here are the ones
- * `star_round()` and `poll_ranking()` produced from the ballots in that file;
+ * `poll_round()` and `poll_ranking()` produced from the ballots in that file;
  * nothing in the browser recomputes them.
  */
 import type { SamplePayloads } from './samplePoll'

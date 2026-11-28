@@ -4,7 +4,7 @@
 -- A time poll hands the tally the worst shape it has ever been given. A voter
 -- paints a calendar rather than reading a list, so contiguous windows come
 -- back with the same score or very nearly it, and the score round ends in one
--- enormous tie rather than a handful of small ones. `star_round` used to
+-- enormous tie rather than a handful of small ones. The score round used to
 -- break it head to head, building every ordered pair in the tied group --
 -- 3,540 of them for sixty windows -- and cross-joining each against every
 -- ballot. Since 0086 a tie of three or more goes to five-star votes, which are
@@ -106,7 +106,7 @@ begin
   end loop;
 
   -- The twelfth ballot completes the poll, so this one statement carries
-  -- settle_winner -- and star_round with it -- inside its own transaction.
+  -- settle_winner -- and poll_round with it -- inside its own transaction.
   -- It is the only wait in the app a voter cannot walk away from.
   perform tests.sign_in(v_emails[12]);
   v_scores := '[]'::jsonb;

@@ -1,7 +1,7 @@
 -- A poll that finds a time is stored exactly like a poll that chooses an
 -- option, plus two columns.
 --
--- The whole design rests on that: `poll_tally`, `star_round`, `settle_winner`
+-- The whole design rests on that: `poll_tally`, `poll_round`, `settle_winner`
 -- and the RLS policies never learn what an option means, so a time poll
 -- reaches them as sixty rows in `candidates` and a score per row. What the
 -- database does gain is `kind` and `schedule` -- and this case is about the

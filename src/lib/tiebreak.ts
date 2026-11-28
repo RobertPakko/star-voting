@@ -5,7 +5,7 @@ type Named = { id: string; name: string }
 /**
  * Which of a tie's advancing options earned their slot and which were drawn.
  *
- * `star_round` reports a tie as `random` when a draw decided the *last* slot,
+ * `poll_round` reports a tie as `random` when a draw decided the *last* slot,
  * but a three-way tie for two slots can be half settled first: one option
  * leads on five-star votes and takes a slot outright, and only the two level
  * behind it are drawn between. Saying all of them "advanced on a random draw"

@@ -75,7 +75,7 @@ differs as a prop:
 - `BallotCard` is the ballot. The two pages keep a small component each
   (`VoteForm`, `OpenBallot`) holding only where the scores go, because those
   are genuinely two paths with different grants (`submit_ballot` and
-  `open_poll_submit`, over one `replace_scores()`).
+  `open_poll_submit`, over one `check_scores()`).
 - `PollNotices` holds the sentences about where a poll has got to; it takes
   which kind of poll it is as a prop, so the wording is written once.
 - `NameRoster` is how the app answers *who*: who has voted, who has confirmed
@@ -2884,9 +2884,10 @@ conditions are enforced:
 - **It updates in place, never delete-and-insert**, which would fire two
   spurious signals and change the ballot id.
 
-`replace_scores()` is the scoring half shared by both paths, and also checks
-that the payload names each option **once** (otherwise a ballot could keep an
-old score on another option and look complete).
+`replace_scores()` is the scoring half shared by both paths. **What makes a
+ballot's scores valid is one function, `check_scores()`**, on all four ballot
+paths: every option of the poll named **once** (otherwise a ballot could keep
+an old score on another option and look complete), each scored 0 to 5.
 
 **Reading your own ballot back**: an open poll's arrives inside
 `open_poll_view` as `your_scores` (by `voter_key`, or the account), so signed
@@ -3076,7 +3077,7 @@ together**: `group_id` names the set, `question_position` the place in it,
 settings are the same on every row. The three columns move together or not at
 all (`polls_question_ck`) and are frozen at creation.
 
-**Nothing about the election changed**: `poll_tally`, `star_round` and
+**Nothing about the election changed**: `poll_tally`, `poll_round` and
 `poll_ranking` take a poll id, and a question is a poll. That is why this is
 a column on `polls` rather than a `questions` table.
 
@@ -3544,9 +3545,8 @@ methods' second places differ; `48_multiple_winners` counts the same example.
 - **Counted in the database**, like the ranking and on the same gate
   (`get_poll_multiple_winners` / `open_poll_multiple_winners`, via
   `poll_multiple_winners`), on the press, **stopping at ten spots**. Each spot
-  is `weighted_star_round`: `star_round`'s rules in the same order with every
-  count a weighted sum, rounded to six places so equal sums compare equal.
-  `star_round` itself is untouched, so no single-winner tally depends on it.
+  is `weighted_star_round`, the round every tally runs (see [Sequential
+  polls](#sequential-polls)), with each ballot starting from its strength.
   `weighted_star_round` is `scaled_star_round` at a scale of one; see
   *The budget variant* below.
 - **A runoff level on every rule shares the spot**, as in multiple winners,
@@ -3672,11 +3672,11 @@ in full. `59_fractional_budget` holds the rules below.
   budget B, an option costing C and x its share of the budget, x ≤ C ÷ B and
   a voter is served the sum of S × B ÷ C × x, so scaling every score by the
   average cost over its option's cost makes it the fractional problem with
-  caps. `nash_capped_shares` solves it as `poll_fractional_winners` does,
-  Newton's method on the shares strictly between 0 and their cap, a share
-  leaving the set when a step takes it to either bound and coming back when
-  its gradient says it should. It is a function of its own rather than a
-  change to `poll_fractional_winners`, so no unbudgeted result moves.
+  caps. `nash_capped_shares` solves it: Newton's method on the shares
+  strictly between 0 and their cap, a share leaving the set when a step takes
+  it to either bound and coming back when its gradient says it should.
+  **It is the one solver**: `poll_fractional_winners` calls it with a cap of
+  the whole on every option, which is the unbudgeted problem.
 - **Only the ten costed options with the most stars are funded**
   (`outside`), as fractional winners shares between ten.
 - **Amounts are not whole**: a part of a cost is the answer. One within a
@@ -4051,7 +4051,7 @@ the cuts and the gate.
 **The tie-break's lists stop at twenty** in the browser
 ([`RESULTS_ROWS_MAX`](src/lib/resultsRows.ts)), as does the sentence naming
 who tied (`NameList`'s `max`, "and 28 others"); they come whole from
-`star_round`. `capRows` cuts and `count` words the remainder.
+`scaled_star_round`. `capRows` cuts and `count` words the remainder.
 
 #### The runoff comes first
 
@@ -4142,13 +4142,17 @@ instead of the largest group taking each one. `/variants` explains it;
   carried rows (`newcomer_given`) — the average of weights, not of N, which
   would start a newcomer below the average. A revision moves N only by
   changing an open ballot's name.
-- **The tally reads the weights off the ballots** (`poll_is_weighted`,
-  `poll_round`, which picks `weighted_star_round` over `star_round`), so a
-  question that carries nobody is counted exactly as before. The head round,
-  the kept winner, multiple winners, *All scores* and proportional winners
-  (which starts each ballot from its N and charges on top) all go through
-  it; the tally says `weighted`, and every count is then a weighted sum, read
-  out to two places (`figure` in `plural.ts`).
+- **The tally reads the weights off the ballots** (`poll_round`, through
+  `poll_ballot_weights`). A ballot of a question that carries nobody weighs
+  exactly one, so **one round counts every question**, `scaled_star_round`
+  (via `weighted_star_round`); an unweighted round of its own would be a
+  second copy of STAR's rules to keep in step. Its figures are rounded to six
+  places, so equal sums compare equal, and trimmed, so an unweighted count
+  reads as whole numbers. The head round, the kept winner, multiple winners,
+  *All scores* and proportional winners (which starts each ballot from its N
+  and charges on top) all go through it; the tally says `weighted`
+  (`poll_is_weighted`), and every count is then a weighted sum, read out to
+  two places (`figure` in `plural.ts`).
 - **Weights are scaled so the strongest ballot counts as one**
   (`poll_ballot_weights`). No comparison changes, the figures stay readable
   after many polls, and the published sheet's *Weight* column
@@ -4255,7 +4259,7 @@ Head-to-head is not tried on ties of three or more: a round-robin is quadratic
 in the tied group (time polls tie dozens of windows) and hard for readers to
 follow.
 
-**A head-to-head step is reported as the comparison it is.** `star_round`
+**A head-to-head step is reported as the comparison it is.** `scaled_star_round`
 sends the pair in `steps[].matchups` (always one: both options, voters
 preferring each, voters scoring them equally), and `Results.tsx` words it as
 the runoff does — "3 voters preferred each, 2 scored them equally". It is an
@@ -4341,7 +4345,7 @@ be twenty-two characters long**: that is a short poll id's length, and the app
 would send it to the database (`pollId.test.ts` checks every recorded id).
 
 - **Nothing about the sample is computed in the browser.** Every number came
-  from `star_round()` and `poll_ranking()`. To change what it shows, change
+  from `poll_round()` and `poll_ranking()`. To change what it shows, change
   the ballots in [`scripts/sample-poll.sql`](scripts/sample-poll.sql) and
   regenerate.
 - **No count on the sample may come down to a draw.** Ballot and question

@@ -96,7 +96,7 @@ const TIES = 'ties'
  * (`DINNER`) in the same emoji tables. The example is deliberately one where
  * the score leader loses the runoff, since that is the step a newcomer would
  * otherwise not see the point of. The tie-break rules follow the steps, as
- * one card most readers never need; they are the ones `star_round` and the
+ * one card most readers never need; they are the ones `poll_round` and the
  * runoff apply, so change them here, in the SQL and in `test/sql/cases/`
  * together. `AllChoices` carries on with the same friends.
  */

@@ -37,7 +37,7 @@ import type {
  * it — so the tie-break the About page promises to demonstrate would drift
  * away from the ballots that produce it. Neither is true of a file.
  *
- * **What is not faked.** Every payload came out of `star_round()`,
+ * **What is not faked.** Every payload came out of `poll_round()`,
  * `poll_ranking()` and `ballot_sheet()`. Nothing in the browser recomputes a
  * tally, so the sample cannot show a STAR result this app would not produce.
  *

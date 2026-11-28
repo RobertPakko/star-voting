@@ -367,6 +367,10 @@ export type Database = {
       }
       broadcast_poll_change: { Args: { p_poll_id: string }; Returns: undefined }
       begin_account_carry_over: { Args: never; Returns: string }
+      check_scores: {
+        Args: { p_poll_id: string; p_scores: Json }
+        Returns: undefined
+      }
       close_poll: { Args: { p_poll_id: string }; Returns: undefined }
       invite_voter: {
         Args: { p_email: string; p_name?: string; p_poll_id: string; p_weight?: number }
@@ -911,10 +915,6 @@ export type Database = {
       }
       set_voter_name: { Args: { p_name: string; p_poll_id: string }; Returns: undefined }
       settle_winner: { Args: { p_poll_id: string }; Returns: undefined }
-      star_round: {
-        Args: { p_poll_id: string; p_pool: string[] }
-        Returns: Json
-      }
       submit_ballot: {
         Args: { p_poll_id: string; p_scores: Json }
         Returns: undefined
