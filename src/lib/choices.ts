@@ -212,8 +212,8 @@ export const VARIANTS: Record<Variant, { label: string; section: string; blurb: 
       'weighs each ballot by what its voter got from earlier polls, so that over a run of polls everybody gets a turn.',
   },
   weighted: {
-    label: 'Weighted voters',
-    section: 'weighted-voters',
+    label: 'Weighted poll',
+    section: 'weighted-polls',
     blurb:
       'gives every voter a weight, so that someone voting for a household, or holding more shares, counts for more.',
   },

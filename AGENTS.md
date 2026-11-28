@@ -1684,8 +1684,8 @@ account. About fifteen minutes a shape at 60fps (`--fps 30` halves it).
 `/` is the front door for everybody, signed in or not: **Better group
 decisions** over *using STAR voting*, a ballot being scored, one sentence, and
 fourteen tiles in pairs — the intro and a new poll, signing in (or out) and the
-reader's polls, the sample poll and its result, what STAR is and why use it,
-all choices and the poll variants, installing the app (the code, once it is installed) and the features, contact
+reader's polls, the sample poll and its result, all choices and the poll variants,
+what STAR is and why use it, installing the app (the code, once it is installed) and the features, contact
 and donate. [`pages/Home.tsx`](src/pages/Home.tsx)
 is the page.
 
@@ -4084,7 +4084,7 @@ stylesheet is imported in `Results.tsx`, so ballots never fetch it.
 
 A question asks for one result (its *Choice*, the `kind`) and may take **one
 variant at most** on top: a **time poll** (a calendar ballot), a **sequential
-poll** (ballots weighed by what their voters won before), **weighted voters**
+poll** (ballots weighed by what their voters won before), a **weighted poll**
 (ballots weighed by what the creator gave each voter) or a **budget poll**
 (options with costs, winners bought out of a budget). The create form draws a
 *Variant* select beside *Choice type* listing only the variants that choice
@@ -4102,7 +4102,7 @@ can take (`variantAllowed` in [`lib/choices.ts`](src/lib/choices.ts)), and
   where the number of winners would.
 - **Which choices take which.** A calendar: every one. A sequence: what STAR
   decides (best option, multiple winners, proportional winners;
-  `SEQUENTIAL_KINDS`). Weighted voters: those and fractional winners
+  `SEQUENTIAL_KINDS`). A weighted poll: those and fractional winners
   (`WEIGHTED_KINDS`). A budget: multiple, proportional and fractional
   winners.
 - **Not combined**, so no pairing needs a meaning of its own: the database
@@ -4196,16 +4196,16 @@ button opens a modal saying why, and the creator can still type the voters
 in. Everything it fills in stays editable: it does nothing the creator could
 not.
 
-### Weighted voters
+### Weighted polls
 
-A question with weighted voters counts every ballot at a weight its creator
+A weighted question counts every ballot at a weight its creator
 gave the voter: a household voting as one, units in a building, shares in a
 co-op. `/variants` explains it; `66_weighted_voters` holds the rules below.
 
 - **The sequence's machinery, with a fixed number.** The creator's list is
   `carried_weights` rows holding a `weight` (never a `given`), sent as
   `carried` with `{ voter, weight }` items on the create form's *Weighted
-  voters* variant. A ballot claims its row by address or name
+  poll* variant. A ballot claims its row by address or name
   (`claim_voter_weight`) and keeps the weight on `ballots.weight`.
   `poll_ballot_weights` multiplies the two kinds of weight, so every count
   that reads it (the head round, the kept winner, multiple winners, *All

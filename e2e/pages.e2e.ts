@@ -471,7 +471,7 @@ test.describe('poll variants', () => {
     await expect(page.getByRole('button', { name: /^Budget polls/ })).toContainText(
       'Proportional winners',
     )
-    await expect(page.getByRole('button', { name: /^Weighted voters/ })).toContainText(
+    await expect(page.getByRole('button', { name: /^Weighted polls/ })).toContainText(
       'Fractional winners',
     )
     await page.getByRole('button', { name: /^Time polls/ }).click()

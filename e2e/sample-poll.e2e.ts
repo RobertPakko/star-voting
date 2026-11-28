@@ -343,7 +343,7 @@ test('the sequential example counts each ballot at its weight, and says so on th
 test('the weighted example counts each family at its size, and shows the weights', async ({
   page,
 }) => {
-  await page.goto('#/variants?section=weighted-voters')
+  await page.goto('#/variants?section=weighted-polls')
   await page.getByRole('link', { name: 'See an example' }).click()
   await expect(page).toHaveURL(/#\/sample-result-movie-as-weighted$/)
   // Counted plainly, Knives Out wins; with Diego voting for his two kids as

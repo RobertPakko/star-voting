@@ -927,7 +927,7 @@ export function PollVariants() {
           tryIt={{ variant: 'weighted' }}
           icon={ScalesIcon}
           color="grape"
-          title="Weighted voters"
+          title="Weighted polls"
           tags={['Best option', 'Multiple winners', 'Proportional winners', 'Fractional winners']}
           tagsLabel="Works with"
           example={pollPath(SAMPLE_WEIGHTED_ID)}
@@ -938,7 +938,7 @@ export function PollVariants() {
           <Text>
             Sometimes voters shouldn&rsquo;t all count the same: one person voting for a whole
             household, owners with different numbers of units in a building, or members with
-            different numbers of shares. <strong>Weighted voters</strong> gives every voter a
+            different numbers of shares. A <strong>weighted poll</strong> gives every voter a
             weight, and each ballot counts as that many ballots.
           </Text>
           <Text>
@@ -993,8 +993,8 @@ export function PollVariants() {
             Only the voters the poll lists can vote. On an invite poll every invitee is given a
             weight; with a link, voters choose their name from the list. Everyone can see who has
             voted and, once the results are out, every ballot with its weight. With weights chosen
-            freely, totals of private ballots could reveal how individual voters voted, so a poll
-            with weighted voters always publishes its ballots.
+            freely, totals of private ballots could reveal how individual voters voted, so a
+            weighted poll always publishes its ballots.
           </Text>
         </Choice>
 
@@ -2521,17 +2521,16 @@ const WITH_LATECOMER: Ratings = {
 }
 
 /**
- * *Weighted voters*' example: the dinner again, with the first friend also
- * voting for their partner (2) and the fourth for their two kids (3). Tacos
- * leads on stars, 27 to pizza's 21, and the runoff is level at 4 votes each,
- * so it goes to the higher score and tacos wins, where without the weights
- * pizza does. `66_weighted_voters` counts the same ballots.
+ * The *Weighted polls* example: the dinner again, with the fourth friend also
+ * voting for their two kids (3). The fourth friend is the one who gave
+ * nothing five stars, so every weighted score stays a single digit. Tacos
+ * leads on stars, 23 to pizza's 16, and wins the runoff 4 votes to 3, where
+ * without the weights pizza does.
  */
-const FAMILY: readonly number[] = [2, 1, 1, 3, 1, 1]
+const FAMILY: readonly number[] = [1, 1, 1, 3, 1, 1]
 
 /** Who each friend is voting for, by their weight, in the words the page uses. */
 const FAMILY_WORDS: Record<number, string> = {
-  2: 'themselves and their partner',
   3: 'themselves and their two kids',
 }
 

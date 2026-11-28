@@ -88,7 +88,7 @@ interface SampleQuestion {
     ballots: BallotSheet
   }
   /**
-   * The *Weighted voters* example: everything the results page reads,
+   * The *Weighted polls* example: everything the results page reads,
    * recorded with every ballot at a weight given to its voter.
    */
   weighted?: {
@@ -114,7 +114,7 @@ export const SAMPLE_RESULT_TIME_ID = 'sample-result-when'
 export const SAMPLE_SEQUENTIAL_ID = 'sample-result-movie-as-sequential'
 /** The snacks bought out of a budget: the *Budget variant* example. */
 export const SAMPLE_BUDGET_ID = 'sample-result-snacks-as-budget'
-/** The film question at weights given to its voters: the *Weighted voters* example. */
+/** The film question at weights given to its voters: the *Weighted polls* example. */
 export const SAMPLE_WEIGHTED_ID = 'sample-result-movie-as-weighted'
 
 /**

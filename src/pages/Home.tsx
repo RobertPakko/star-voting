@@ -118,11 +118,12 @@ export function Home() {
           title="Example result"
         />
 
-        <Tile to="/star" icon={QuestionIcon} color="orange" title="What’s STAR?" />
-        <Tile to="/why-star" icon={ScalesIcon} color="orange" title="Why STAR?" />
         <Tile to="/choices" icon={SignpostIcon} color="teal" title="All choices" />
         {/* What a question can take on top of its choice. */}
         <Tile to="/variants" icon={LightbulbIcon} color="lime" title="Poll variants" />
+
+        <Tile to="/star" icon={QuestionIcon} color="orange" title="What’s STAR?" />
+        <Tile to="/why-star" icon={ScalesIcon} color="orange" title="Why STAR?" />
 
         {/* Installing is the more useful offer; once installed, the slot
             goes to the code, which App features also links. */}

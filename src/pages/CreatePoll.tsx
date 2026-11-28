@@ -132,7 +132,7 @@ const GROUPS_SHOW_VOTERS = 'Group formation says who is in which group.'
  * weight the creator chose could read a private ballot off the totals, and
  * everybody can check the weights only on a published sheet.
  */
-const WEIGHTS_SHOWN = 'Weighted voters shows who voted and each ballot with its weight.'
+const WEIGHTS_SHOWN = 'A weighted poll shows who voted and each ballot with its weight.'
 
 /** The *Variant* select's value for none, which a Select needs as a string. */
 const NO_VARIANT = 'none'
@@ -241,7 +241,7 @@ export function CreatePoll() {
   const namesVoters = questions.some((q) => q.kind === 'assignment')
     ? ASSIGNMENT_SHOWS_VOTERS
     : GROUPS_SHOW_VOTERS
-  // Weighted voters shows both: see WEIGHTS_SHOWN.
+  // A weighted poll shows both: see WEIGHTS_SHOWN.
   const anyWeighted = questions.some((question) => variantOf(question) === 'weighted')
   const votersShown = showVoters || namingVoters || anyWeighted
   const publishBallots = anyWeighted || (anySequential ? votersShown : showBallots)
