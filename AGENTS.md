@@ -1829,7 +1829,7 @@ RLS on, no policies and no grants. Read it from the dashboard:
 select created_at, email, message from contact_messages order by created_at desc;
 ```
 
-**`anon` may call it** — the one non-`open_poll_*` function `anon` holds —
+**`anon` may call it** — the one non-`open_poll_*` poll-app function `anon` holds —
 because the reader most likely to hit a bug is a voter holding a link. The
 bounds are in the function: the lengths in `limits.ts`, the address shape
 `invited_voters_email_ck` uses, five messages a day per session, and ten an
@@ -1837,6 +1837,18 @@ hour from everybody together. The last is the only bound on a caller with no
 session, and is low so a script cannot use up the Resend key every poll email
 shares. The address is filled in from the account where there is one. The
 email is best-effort; the table is the record. `45_contact_messages` covers it.
+
+## Triptych's tables
+
+`triptych_scores`, `triptych_submit_score` and `triptych_score_summary` are
+**not part of this app**. They belong to
+[Triptych](https://github.com/RobertPakko/triptych), a daily art-guessing game
+that borrows this Supabase project instead of having its own. Nothing here
+reads them and they reference no poll table, so they can be ignored when
+working on polls — and must not be dropped by a cleanup that finds them
+unused. The table has RLS on, no policies and no grants; `anon` calls both
+functions. `69_triptych_scores` covers them, and the migration that adds them
+explains the shape.
 
 ## Link previews
 
