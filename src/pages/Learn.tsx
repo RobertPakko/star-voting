@@ -659,12 +659,9 @@ export function AllChoices() {
             rowLabel="Restaurant"
             totalLabel="Product"
           />
-          <Text size="xs" c="dimmed" ta="center">
-            332 is the highest possible product of the friends&rsquo; satisfaction scores, so this
-            is the fairest split of the options.
-          </Text>
           <Text>
-            So the friends split their weeks{' '}
+            332 is the highest possible product of the friends&rsquo; satisfaction scores, so this
+            is the fairest split of the options. The friends split their weeks{' '}
             {sharesInOrder(percent)
               .map((option) => `${percent[option]}% ${option}`)
               .join(', ')
@@ -886,28 +883,27 @@ export function PollVariants() {
           </Text>
           <Text>
             Let&rsquo;s say our six friends now have dinner every week and run a poll each time,
-            voting the same way every week. Without reweighting, {winner} would win every single
-            week. With sequential polls, the first four weeks go like this:
+            voting the same way every week.
           </Text>
-          <Weeks weeks={weeks} />
-          <Then>How much each friend&rsquo;s ballot counted each week</Then>
+          <EmojiTable
+            caption="How many stars each friend gives each restaurant"
+            rows={ratingRows(DINNER)}
+            rowLabel="Restaurant"
+          />
+          <Text>
+            Without reweighting, {winner} would win every week. With sequential polls, the first
+            four weeks go like this:
+          </Text>
           <EmojiTable
             caption="Each friend's ballot strength, week by week, beside the dinner that week chose"
             rows={weekRows(weeks)}
             rowLabel="Week"
           />
-          <Text size="xs" c="dimmed" ta="center">
-            Each row is a week. Every ballot starts at full strength and its strength is reduced
-            each time a dinner it liked wins.
-          </Text>
           <Text>
-            In week {weeks.length}, a {ORDINALS[latecomer]} friend joins, giving{' '}
-            {optionsOf(WITH_LATECOMER)
-              .map((option) => `${option} ${stars(WITH_LATECOMER[option][latecomer])}`)
-              .join(', ')
-              .replace(/, ([^,]*)$/, ' and $1')}
-            . Any voter joining late gets the average weight of the ballots already there, so
-            joining late neither helps nor hurts
+            Every ballot starts at full strength and is reweighted each time a dinner it liked wins.
+            In week {weeks.length}, a {ORDINALS[latecomer]} friend joins. Any voter joining late
+            gets the average weight of the ballots already there, so joining late neither helps nor
+            hurts
           </Text>
           <Text>
             Ballots are also re-normalized for display purposes. This doesn't change the result, but
@@ -932,14 +928,11 @@ export function PollVariants() {
           tagsLabel="Works with"
           example={pollPath(SAMPLE_WEIGHTED_ID)}
         >
-          <Requirement icon={UsersThreeIcon}>
-            We know who is voting and how much each of their ballots should count.
-          </Requirement>
+          <Requirement icon={UsersThreeIcon}>Voters and ballots are shown.</Requirement>
           <Text>
-            Sometimes voters shouldn&rsquo;t all count the same: one person voting for a whole
-            household, owners with different numbers of units in a building, or members with
-            different numbers of shares. A <strong>weighted poll</strong> gives every voter a
-            weight, and each ballot counts as that many ballots.
+            Sometimes different voters should have different weights: one person voting for a whole
+            household or members with different numbers of shares. A <strong>weighted poll</strong>{' '}
+            gives every voter a weight when voting that can change the impact of their vote.
           </Text>
           <Text>
             Let&rsquo;s say that at the next dinner, the{' '}
@@ -951,7 +944,7 @@ export function PollVariants() {
             :
           </Text>
           <EmojiTable caption="Each friend's weight" rows={weightRows(FAMILY)} rowLabel="Voter" />
-          <Text>Every star on a ballot counts as many times as the ballot&rsquo;s weight:</Text>
+          <Then>Ballots are adjusted by weight</Then>
           <EmojiTable
             caption="Everyone's stars at their ballot's weight, totalled; the two highest become finalists"
             rows={weightedScoreRows(DINNER, FAMILY)}
@@ -960,10 +953,6 @@ export function PollVariants() {
           <Then>
             {labelOf(family.finalists[0])} and {family.finalists[1]} go to a runoff
           </Then>
-          <Text>
-            In the runoff, each friend votes for the finalist they gave more stars, and their vote
-            counts as their weight:
-          </Text>
           <EmojiTable
             caption="The runoff, each friend's vote counted as their weight"
             rows={weightedRunoffRows(DINNER, FAMILY)}
@@ -986,15 +975,9 @@ export function PollVariants() {
           </Text>
           <Text>
             With <strong>multiple winners</strong> and <strong>proportional winners</strong> each
-            ballot starts at its weight, and with <strong>fractional winners</strong> each voter
-            counts as that many voters, so a family of three gets three people&rsquo;s share.
-          </Text>
-          <Text>
-            Only the voters the poll lists can vote. On an invite poll every invitee is given a
-            weight; with a link, voters choose their name from the list. Everyone can see who has
-            voted and, once the results are out, every ballot with its weight. With weights chosen
-            freely, totals of private ballots could reveal how individual voters voted, so a
-            weighted poll always publishes its ballots.
+            ballot starts at its weight but is adjusted as normal with each round. With{' '}
+            <strong>fractional winners</strong> higher weights count as more voters and thus get a
+            higher share.
           </Text>
         </Choice>
 
@@ -2657,7 +2640,10 @@ function weekRows(weeks: Week[]): Row[] {
   const voters = Math.max(...weeks.map((week) => week.strengths.length))
   return weeks.map((week, i) => ({
     name: `week-${i + 1}`,
-    heading: { emoji: ICONS[week.winner], said: `Week ${i + 1}, won by ${week.winner}` },
+    heading: {
+      emoji: `Week ${i + 1}: ${ICONS[week.winner]}`,
+      said: `Week ${i + 1}, won by ${week.winner}`,
+    },
     cells: Array.from({ length: voters }, (_, voter): Cell => {
       const strength = week.strengths[voter]
       if (strength === undefined) return blank('not joined yet')
@@ -2665,23 +2651,6 @@ function weekRows(weeks: Week[]): Row[] {
       return { emoji: strength, said: strength, figure: true }
     }),
   }))
-}
-
-/** The winner of each sequential poll, in order, as `Places` draws a ranking. */
-function Weeks({ weeks }: { weeks: Week[] }) {
-  return (
-    <Group component="ol" justify="center" gap="lg" className={classes.places}>
-      {weeks.map((week, i) => (
-        <Text component="li" key={i} fw={700}>
-          Week {i + 1}:{' '}
-          <span aria-hidden className={classes.emoji}>
-            {ICONS[week.winner]}
-          </span>{' '}
-          {labelOf(week.winner)}
-        </Text>
-      ))}
-    </Group>
-  )
 }
 
 /**
