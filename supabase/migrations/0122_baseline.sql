@@ -1116,6 +1116,57 @@ $$;
 ALTER FUNCTION "public"."broadcast_polls_touched"() OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."check_scores"("p_poll_id" "uuid", "p_scores" "jsonb") RETURNS "void"
+    LANGUAGE "plpgsql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_option_count int;
+  v_named int;
+begin
+  select count(*) into v_option_count from candidates where poll_id = p_poll_id;
+
+  if jsonb_typeof(p_scores) is distinct from 'array'
+     or jsonb_array_length(p_scores) is distinct from v_option_count then
+    raise exception 'Must submit a score for every option';
+  end if;
+
+  -- As many entries as options is not enough: each option named once, or a
+  -- ballot could score one option twice and another not at all.
+  select count(distinct (e ->> 'candidate_id')) into v_named
+  from jsonb_array_elements(p_scores) e;
+
+  if v_named is distinct from v_option_count then
+    raise exception 'Must submit a score for every option';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(p_scores) e
+    where (e ->> 'score')::int not between 0 and 5
+       or e ->> 'score' is null
+  ) then
+    raise exception 'Score must be between 0 and 5';
+  end if;
+
+  if exists (
+    select 1 from jsonb_array_elements(p_scores) e
+    where not exists (
+      select 1 from candidates c
+      where c.id = (e ->> 'candidate_id')::uuid and c.poll_id = p_poll_id)
+  ) then
+    raise exception 'Invalid option for this poll';
+  end if;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."check_scores"("p_poll_id" "uuid", "p_scores" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."check_scores"("p_poll_id" "uuid", "p_scores" "jsonb") IS 'Refuses a ballot''s scores unless they name every option of the poll exactly once, each scored 0 to 5. Internal: the one rule both submit paths and replace_scores apply.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."claim_carried_weight"("p_poll_id" "uuid", "p_voter" "text") RETURNS numeric
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -3785,13 +3836,13 @@ begin
       -- that the gradients say should not be there rejoins it.
       v_best := null;
       v_worst := 1e-9;
-      if v_n > 0 then
-        v_sum := 0;
-        v_tmp := 0;
-        for a in 1..v_n loop
-          v_sum := v_sum + v_p[v_idx[a]] * v_g[v_idx[a]];
-          v_tmp := v_tmp + v_p[v_idx[a]];
-        end loop;
+      v_sum := 0;
+      v_tmp := 0;
+      for a in 1..v_n loop
+        v_sum := v_sum + v_p[v_idx[a]] * v_g[v_idx[a]];
+        v_tmp := v_tmp + v_p[v_idx[a]];
+      end loop;
+      if v_tmp > 0 then
         v_lambda := v_sum / v_tmp;
         for j in 1..v_k loop
           if v_live[j] and v_state[j] = 0 and v_g[j] / v_lambda - 1 > v_worst then
@@ -3803,15 +3854,17 @@ begin
           end if;
         end loop;
       else
-        -- Every share on a bound: the capped option with the lowest
-        -- gradient comes free if an option at 0 beats it.
+        -- Every share on a bound, a free option holding nothing counting as
+        -- at 0 (one option at a cap of the whole budget leaves the rest
+        -- there): the capped option with the lowest gradient comes free if an
+        -- option at 0 beats it.
         v_tmp := null;
         v_sum := null;
         for j in 1..v_k loop
           if v_state[j] = 2 and (v_tmp is null or v_g[j] < v_tmp) then
             v_tmp := v_g[j];
             v_best := j;
-          elsif v_live[j] and v_state[j] = 0 and (v_sum is null or v_g[j] > v_sum) then
+          elsif v_live[j] and v_state[j] <> 2 and (v_sum is null or v_g[j] > v_sum) then
             v_sum := v_g[j];
           end if;
         end loop;
@@ -4722,9 +4775,6 @@ declare
   v_ballot_id uuid;
   v_option_count int;
   v_cast int;
-  v_item jsonb;
-  v_candidate_id uuid;
-  v_score int;
   v_given numeric;
   v_weight numeric;
 begin
@@ -4786,9 +4836,7 @@ begin
     v_key := null;
   end if;
 
-  if jsonb_array_length(p_scores) is distinct from v_option_count then
-    raise exception 'Must submit a score for every option';
-  end if;
+  perform check_scores(v_poll.id, p_scores);
 
   -- A sequential question matches the name the reader gave, even on a poll
   -- that hides names: there the name finds the weight and is then thrown
@@ -4810,21 +4858,9 @@ begin
     raise exception '"%" has already voted in this poll. Add a last initial if that is not you.', v_name;
   end;
 
-  for v_item in select * from jsonb_array_elements(p_scores)
-  loop
-    v_candidate_id := (v_item ->> 'candidate_id')::uuid;
-    v_score := (v_item ->> 'score')::int;
-
-    if v_score < 0 or v_score > 5 then
-      raise exception 'Score must be between 0 and 5';
-    end if;
-
-    if not exists (select 1 from candidates where id = v_candidate_id and poll_id = v_poll.id) then
-      raise exception 'Invalid option for this poll';
-    end if;
-
-    insert into scores (ballot_id, candidate_id, score) values (v_ballot_id, v_candidate_id, v_score);
-  end loop;
+  insert into scores (ballot_id, candidate_id, score)
+  select v_ballot_id, (e ->> 'candidate_id')::uuid, (e ->> 'score')::int
+  from jsonb_array_elements(p_scores) e;
 
   -- As in submit_ballot, and for the same reason. An open poll reveals only
   -- on close, so this settles nothing today -- but the gate is read from one
@@ -6238,41 +6274,11 @@ CREATE OR REPLACE FUNCTION "public"."poll_fractional_winners"("p_poll_id" "uuid"
 declare
   v_pool uuid[];
   v_k int;
-  v_m int;
   v_counts float8[];
   v_scores float8[];
-  v_total float8;
-  v_live boolean[];
-  v_active boolean[];
   v_p float8[];
-  v_try float8[];
-  v_u float8[];
-  v_g float8[];
-  v_idx int[];
-  v_n int;
-  v_h float8[];      -- the augmented system [H | g | 1]: n rows of n + 2
-  v_w int;
-  v_x float8[];
-  v_y float8[];
-  v_d float8[];
-  v_lambda float8;
-  v_decrement float8;
-  v_trace float8;
-  v_alpha float8;
-  v_alpha_max float8;
-  v_hit int;
-  v_f0 float8;
-  v_best int;
-  v_best_g float8;
-  v_sum float8;
-  v_tmp float8;
-  v_pivot int;
-  v_step int := 0;
-  i int;
+  v_sum float8 := 0;
   j int;
-  a int;
-  b int;
-  c int;
 begin
   -- A poll has at most a few hundred options; anything longer is not a list
   -- a reader built by pressing buttons.
@@ -6338,212 +6344,21 @@ begin
   -- array_agg of arrays makes a two-dimensional array; flatten it, so that
   -- pattern i's score for option j is v_scores[(i - 1) * k + j].
   select coalesce(array_agg(x), '{}') into v_scores from unnest(v_scores) x;
-  v_m := coalesce(array_length(v_counts, 1), 0);
 
   -- Nobody starred any of them: there is nothing to share.
-  if v_m = 0 then
+  if coalesce(array_length(v_counts, 1), 0) = 0 then
     return (
       select jsonb_agg(jsonb_build_object('id', o.id, 'name', o.name, 'share', 0)
                        order by o.name, o.id)
       from candidates o where o.id = any(v_pool));
   end if;
 
-  select sum(x) into v_total from unnest(v_counts) x;
-
-  -- Start every option somebody starred at an equal share. An option nobody
-  -- starred adds nothing to anybody, so stays at 0 throughout.
-  v_live := array_fill(false, array[v_k]);
-  for j in 1..v_k loop
-    for i in 1..v_m loop
-      if v_scores[(i - 1) * v_k + j] > 0 then
-        v_live[j] := true;
-        exit;
-      end if;
-    end loop;
-  end loop;
-  v_active := v_live;
-  v_n := (select count(*) from unnest(v_live) x where x);
-  v_p := array_fill(0::float8, array[v_k]);
-  for j in 1..v_k loop
-    if v_live[j] then
-      v_p[j] := 1.0 / v_n;
-    end if;
-  end loop;
-
-  loop
-    v_step := v_step + 1;
-    exit when v_step > 100;
-
-    -- Every pattern's average stars, and the gradient of the log welfare.
-    v_u := array_fill(0::float8, array[v_m]);
-    for i in 1..v_m loop
-      v_sum := 0;
-      for j in 1..v_k loop
-        v_sum := v_sum + v_p[j] * v_scores[(i - 1) * v_k + j];
-      end loop;
-      v_u[i] := v_sum;
-    end loop;
-
-    v_g := array_fill(0::float8, array[v_k]);
-    for j in 1..v_k loop
-      if v_live[j] then
-        v_sum := 0;
-        for i in 1..v_m loop
-          v_sum := v_sum + v_counts[i] * v_scores[(i - 1) * v_k + j] / v_u[i];
-        end loop;
-        v_g[j] := v_sum;
-      end if;
-    end loop;
-
-    v_idx := '{}';
-    for j in 1..v_k loop
-      if v_active[j] then
-        v_idx := v_idx || j;
-      end if;
-    end loop;
-    v_n := coalesce(array_length(v_idx, 1), 0);
-    v_w := v_n + 2;
-
-    -- [H | g | 1], H being minus the Hessian on the active set, with a
-    -- whisker added to its diagonal so that options scored alike (which make
-    -- it singular) still solve.
-    v_h := array_fill(0::float8, array[v_n * v_w]);
-    v_trace := 0;
-    for a in 1..v_n loop
-      for b in a..v_n loop
-        v_sum := 0;
-        for i in 1..v_m loop
-          v_sum := v_sum + v_counts[i]
-                   * v_scores[(i - 1) * v_k + v_idx[a]] * v_scores[(i - 1) * v_k + v_idx[b]]
-                   / (v_u[i] * v_u[i]);
-        end loop;
-        v_h[(a - 1) * v_w + b] := v_sum;
-        v_h[(b - 1) * v_w + a] := v_sum;
-      end loop;
-      v_trace := v_trace + v_h[(a - 1) * v_w + a];
-      v_h[(a - 1) * v_w + v_n + 1] := v_g[v_idx[a]];
-      v_h[(a - 1) * v_w + v_n + 2] := 1;
-    end loop;
-    for a in 1..v_n loop
-      v_h[(a - 1) * v_w + a] := v_h[(a - 1) * v_w + a] + 1e-10 * v_trace / v_n;
-    end loop;
-
-    -- Gaussian elimination with partial pivoting, both right-hand sides at
-    -- once.
-    for c in 1..v_n loop
-      v_pivot := c;
-      for a in c + 1..v_n loop
-        if abs(v_h[(a - 1) * v_w + c]) > abs(v_h[(v_pivot - 1) * v_w + c]) then
-          v_pivot := a;
-        end if;
-      end loop;
-      if v_pivot <> c then
-        for b in 1..v_w loop
-          v_tmp := v_h[(c - 1) * v_w + b];
-          v_h[(c - 1) * v_w + b] := v_h[(v_pivot - 1) * v_w + b];
-          v_h[(v_pivot - 1) * v_w + b] := v_tmp;
-        end loop;
-      end if;
-      for a in c + 1..v_n loop
-        v_tmp := v_h[(a - 1) * v_w + c] / v_h[(c - 1) * v_w + c];
-        for b in c..v_w loop
-          v_h[(a - 1) * v_w + b] := v_h[(a - 1) * v_w + b] - v_tmp * v_h[(c - 1) * v_w + b];
-        end loop;
-      end loop;
-    end loop;
-
-    v_x := array_fill(0::float8, array[v_n]);
-    v_y := array_fill(0::float8, array[v_n]);
-    for a in reverse v_n..1 loop
-      v_sum := v_h[(a - 1) * v_w + v_n + 1];
-      v_tmp := v_h[(a - 1) * v_w + v_n + 2];
-      for b in a + 1..v_n loop
-        v_sum := v_sum - v_h[(a - 1) * v_w + b] * v_x[b];
-        v_tmp := v_tmp - v_h[(a - 1) * v_w + b] * v_y[b];
-      end loop;
-      v_x[a] := v_sum / v_h[(a - 1) * v_w + a];
-      v_y[a] := v_tmp / v_h[(a - 1) * v_w + a];
-    end loop;
-
-    -- The Newton step kept to a sum of 1: d = H^-1 (g - lambda), lambda
-    -- chosen so that d sums to 0.
-    v_sum := 0;
-    v_tmp := 0;
-    for a in 1..v_n loop
-      v_sum := v_sum + v_x[a];
-      v_tmp := v_tmp + v_y[a];
-    end loop;
-    v_lambda := v_sum / v_tmp;
-
-    v_d := array_fill(0::float8, array[v_k]);
-    v_decrement := 0;
-    for a in 1..v_n loop
-      v_d[v_idx[a]] := v_x[a] - v_lambda * v_y[a];
-      v_decrement := v_decrement + v_g[v_idx[a]] * v_d[v_idx[a]];
-    end loop;
-
-    if v_decrement < 1e-12 * v_total then
-      -- Nothing left to gain inside the set. At the optimum every share
-      -- above 0 has gradient v_total and every other at most that; an option
-      -- beating it comes back in.
-      v_best := null;
-      v_best_g := v_total * (1 + 1e-9);
-      for j in 1..v_k loop
-        if v_live[j] and not v_active[j] and v_g[j] > v_best_g then
-          v_best := j;
-          v_best_g := v_g[j];
-        end if;
-      end loop;
-      exit when v_best is null;
-      v_active[v_best] := true;
-      continue;
-    end if;
-
-    -- As far as the step goes before a share reaches 0.
-    v_alpha_max := 1;
-    v_hit := null;
-    for a in 1..v_n loop
-      j := v_idx[a];
-      if v_d[j] < 0 and -v_p[j] / v_d[j] < v_alpha_max then
-        v_alpha_max := -v_p[j] / v_d[j];
-        v_hit := j;
-      end if;
-    end loop;
-
-    -- Halved until the welfare rises enough (Armijo's rule).
-    v_f0 := nash_log_welfare(v_p, v_scores, v_counts);
-    v_alpha := v_alpha_max;
-    loop
-      v_try := v_p;
-      for a in 1..v_n loop
-        j := v_idx[a];
-        v_try[j] := greatest(0, v_p[j] + v_alpha * v_d[j]);
-      end loop;
-      exit when nash_log_welfare(v_try, v_scores, v_counts) >= v_f0 + 1e-4 * v_alpha * v_decrement
-             or v_alpha < 1e-12;
-      v_alpha := v_alpha / 2;
-    end loop;
-
-    exit when v_alpha < 1e-12;
-
-    v_p := v_try;
-    if v_alpha = v_alpha_max and v_hit is not null then
-      v_p[v_hit] := 0;
-      v_active[v_hit] := false;
-    end if;
-
-    v_sum := 0;
-    for j in 1..v_k loop
-      v_sum := v_sum + v_p[j];
-    end loop;
-    for j in 1..v_k loop
-      v_p[j] := v_p[j] / v_sum;
-    end loop;
-  end loop;
+  -- No share can be more than the whole, so a cap of one on every option is
+  -- the unbudgeted problem.
+  v_p := nash_capped_shares(v_scores, v_counts, array_fill(1::float8, array[v_k]));
 
   -- Shares too small to matter are 0, and the rest are scaled back up to sum
   -- to 1.
-  v_sum := 0;
   for j in 1..v_k loop
     if v_p[j] < 1e-6 then
       v_p[j] := 0;
@@ -7509,10 +7324,8 @@ declare
   v_ballots uuid[];
   v_weights numeric[];
 begin
-  if not poll_is_weighted(p_poll_id) then
-    return star_round(p_poll_id, p_pool);
-  end if;
-
+  -- Every ballot at its weight, which on a question that carries no weights
+  -- is exactly one: the weighted round is then the plain STAR round.
   select coalesce(array_agg(w.ballot_id order by w.ballot_id), '{}'::uuid[]),
          coalesce(array_agg(w.weight order by w.ballot_id), '{}'::numeric[])
   into v_ballots, v_weights
@@ -7524,6 +7337,10 @@ $$;
 
 
 ALTER FUNCTION "public"."poll_round"("p_poll_id" "uuid", "p_pool" "uuid"[]) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_round"("p_poll_id" "uuid", "p_pool" "uuid"[]) IS 'One STAR round (scores, then a runoff) over the options in p_pool, every ballot at its weight from poll_ballot_weights. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_scores"("p_poll_id" "uuid") RETURNS "jsonb"
@@ -8280,52 +8097,22 @@ CREATE OR REPLACE FUNCTION "public"."replace_scores"("p_ballot_id" "uuid", "p_po
     SET "search_path" TO 'public'
     AS $$
 declare
-  v_option_count int;
-  v_named int;
-  v_updated int := 0;
-  v_rows int;
-  v_item jsonb;
-  v_candidate_id uuid;
-  v_score int;
+  v_updated int;
 begin
-  select count(*) into v_option_count from candidates where poll_id = p_poll_id;
+  perform check_scores(p_poll_id, p_scores);
 
-  if jsonb_array_length(p_scores) is distinct from v_option_count then
-    raise exception 'Must submit a score for every option';
-  end if;
+  update scores s set score = (e ->> 'score')::int
+  from jsonb_array_elements(p_scores) e
+  where s.ballot_id = p_ballot_id
+    and s.candidate_id = (e ->> 'candidate_id')::uuid;
 
-  select count(distinct (e ->> 'candidate_id')) into v_named
-  from jsonb_array_elements(p_scores) e;
-
-  if v_named is distinct from v_option_count then
-    raise exception 'Must submit a score for every option';
-  end if;
-
-  for v_item in select * from jsonb_array_elements(p_scores)
-  loop
-    v_candidate_id := (v_item ->> 'candidate_id')::uuid;
-    v_score := (v_item ->> 'score')::int;
-
-    if v_score < 0 or v_score > 5 then
-      raise exception 'Score must be between 0 and 5';
-    end if;
-
-    if not exists (select 1 from candidates where id = v_candidate_id and poll_id = p_poll_id) then
-      raise exception 'Invalid option for this poll';
-    end if;
-
-    update scores set score = v_score
-    where ballot_id = p_ballot_id and candidate_id = v_candidate_id;
-
-    get diagnostics v_rows = row_count;
-    v_updated := v_updated + v_rows;
-  end loop;
+  get diagnostics v_updated = row_count;
 
   -- A ballot carries exactly one score per option, so a payload that matched
   -- the option list must have moved every one of them. Anything else means
   -- the ballot and the option list have come apart, and half-rewriting a
   -- ballot is worse than refusing to.
-  if v_updated is distinct from v_option_count then
+  if v_updated is distinct from jsonb_array_length(p_scores) then
     raise exception 'Invalid option for this poll';
   end if;
 end;
@@ -8542,19 +8329,23 @@ begin
   -- scan of the whole table, and the round is quadratic in the ballots.
   create index on _wscores (ballot_id, candidate_id);
 
+  -- Every figure is rounded to six places, so equal sums compare equal, and
+  -- trimmed, so a count at weight one reads as the whole number it is.
   drop table if exists _wround;
   create temp table _wround on commit drop as
   select
     c.id as cid,
     c.name,
-    round(coalesce(sum(s.score * s.weight * s.scale), 0), 6) as total,
-    round(coalesce(sum(s.weight * s.scale) filter (where s.score = 5), 0), 6) as five_stars
+    trim_scale(round(coalesce(sum(s.score * s.weight * s.scale), 0), 6)) as total,
+    trim_scale(round(coalesce(sum(s.weight * s.scale) filter (where s.score = 5), 0), 6)) as five_stars
   from candidates c
   left join _wscores s on s.candidate_id = c.id
   where c.poll_id = p_poll_id
     and c.id = any(p_pool)
   group by c.id, c.name;
 
+  -- Walk score groups high to low, filling the two finalist slots. A group
+  -- that would overfill the remaining slots is the tie that needs breaking.
   for v_score in select distinct total from _wround order by total desc loop
     exit when v_need <= 0;
 
@@ -8571,15 +8362,18 @@ begin
         into v_fs from _wround where cid = any(v_group);
 
       if v_grp_size = 2 then
+        -- Two options for one slot: the single comparison between them, then
+        -- five-star votes, then the arbitrary-but-stable order by id. The pair
+        -- is named in alphabetical order, as the results page reads it.
         select cid into v_a from _wround where cid = any(v_group) order by name, cid limit 1;
         select cid into v_b from _wround where cid = any(v_group) and cid <> v_a;
 
         select
-          round(coalesce(sum(weight) filter (where a_score > b_score), 0)
-                * (select scale from _wscale where cid = v_a), 6),
-          round(coalesce(sum(weight) filter (where b_score > a_score), 0)
-                * (select scale from _wscale where cid = v_b), 6),
-          round(coalesce(sum(weight) filter (where a_score = b_score), 0), 6)
+          trim_scale(round(coalesce(sum(weight) filter (where a_score > b_score), 0)
+                * (select scale from _wscale where cid = v_a), 6)),
+          trim_scale(round(coalesce(sum(weight) filter (where b_score > a_score), 0)
+                * (select scale from _wscale where cid = v_b), 6)),
+          trim_scale(round(coalesce(sum(weight) filter (where a_score = b_score), 0), 6))
         into v_prefers_a, v_prefers_b, v_ties
         from (
           select
@@ -8638,6 +8432,8 @@ begin
             'rule', 'five_star_votes', 'results', v_fs, 'decisive', v_resolved = 'five_star_votes'));
         end if;
       else
+        -- Three or more for the slots left: five-star votes, then the
+        -- arbitrary-but-stable order by id.
         drop table if exists _wtb;
         create temp table _wtb on commit drop as
         select
@@ -8648,6 +8444,8 @@ begin
         from _wround t
         where t.cid = any(v_group);
 
+        -- Whatever separates the last advancing option from the first
+        -- eliminated one is what actually decided the tie.
         select five_stars into v_fn from _wtb where rn = v_need;
         select five_stars into v_fn1 from _wtb where rn = v_need + 1;
 
@@ -8674,9 +8472,11 @@ begin
     end if;
   end loop;
 
+  -- Highest scorer first, so finalists[0] is the one the runoff labels as A.
   select coalesce(array_agg(cid order by total desc, cid), '{}'::uuid[]) into v_finalists
   from _wround where cid = any(v_finalists);
 
+  -- A pool of one has nobody to run off against: it takes the place unopposed.
   if array_length(v_finalists, 1) is distinct from 2 then
     return jsonb_build_object(
       'finalists', to_jsonb(v_finalists),
@@ -8690,11 +8490,11 @@ begin
   v_b := v_finalists[2];
 
   select
-    round(coalesce(sum(weight) filter (where a_score > b_score), 0)
-          * (select scale from _wscale where cid = v_a), 6),
-    round(coalesce(sum(weight) filter (where b_score > a_score), 0)
-          * (select scale from _wscale where cid = v_b), 6),
-    round(coalesce(sum(weight) filter (where a_score = b_score), 0), 6)
+    trim_scale(round(coalesce(sum(weight) filter (where a_score > b_score), 0)
+          * (select scale from _wscale where cid = v_a), 6)),
+    trim_scale(round(coalesce(sum(weight) filter (where b_score > a_score), 0)
+          * (select scale from _wscale where cid = v_b), 6)),
+    trim_scale(round(coalesce(sum(weight) filter (where a_score = b_score), 0), 6))
   into v_prefers_a, v_prefers_b, v_ties
   from (
     select
@@ -8704,9 +8504,14 @@ begin
     from _wweights w
   ) t;
 
+  -- Read unconditionally: these ride along in the payload whether or not
+  -- they were needed, so a reader can check the tie-break that was not used.
   select total, five_stars into v_ta, v_fa from _wround where cid = v_a;
   select total, five_stars into v_tb, v_fb from _wround where cid = v_b;
 
+  -- A level runoff goes to the higher total score, then to the same
+  -- five-star count that settles a tie in the score round, and is otherwise
+  -- a true tie.
   if v_prefers_a > v_prefers_b then
     v_winner := v_a; v_runoff_by := 'preference';
   elsif v_prefers_b > v_prefers_a then
@@ -8741,6 +8546,10 @@ $$;
 
 
 ALTER FUNCTION "public"."scaled_star_round"("p_poll_id" "uuid", "p_pool" "uuid"[], "p_ballots" "uuid"[], "p_weights" numeric[], "p_scales" numeric[]) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."scaled_star_round"("p_poll_id" "uuid", "p_pool" "uuid"[], "p_ballots" "uuid"[], "p_weights" numeric[], "p_scales" numeric[]) IS 'The STAR round: scores, the tie-breaks that fill the runoff, then the runoff, over the options in p_pool. Each ballot counts at its weight and each option''s votes at its scale; at weight and scale one this is plain STAR. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."send_contact_email"("p_from" "text", "p_message" "text") RETURNS "void"
@@ -9380,261 +9189,12 @@ COMMENT ON FUNCTION "public"."short_poll_id"("p_poll_id" "uuid") IS 'A poll id a
 
 
 
-CREATE OR REPLACE FUNCTION "public"."star_round"("p_poll_id" "uuid", "p_pool" "uuid"[]) RETURNS "jsonb"
-    LANGUAGE "plpgsql" SECURITY DEFINER
-    SET "search_path" TO 'public'
-    AS $$
-declare
-  v_finalists uuid[] := '{}';
-  v_pick uuid[];
-  v_tiebreaks jsonb := '[]'::jsonb;
-  v_need int := 2;
-  v_score int;
-  v_group uuid[];
-  v_grp_size int;
-  v_tied jsonb;
-  v_h2h jsonb;
-  v_matchup jsonb;
-  v_fs jsonb;
-  v_steps jsonb;
-  v_advanced jsonb;
-  v_resolved text;
-  v_fn int; v_fn1 int;
-  v_a uuid; v_b uuid;
-  v_ta int; v_tb int;
-  v_fa int; v_fb int;
-  v_prefers_a int; v_prefers_b int; v_ties int;
-  v_winner uuid;
-  v_runoff_by text;
-begin
-  drop table if exists _round;
-  create temp table _round on commit drop as
-  select
-    c.id as cid,
-    c.name,
-    coalesce(sum(s.score), 0)::int as total,
-    (count(*) filter (where s.score = 5))::int as five_stars
-  from candidates c
-  left join counted_scores(p_poll_id) s on s.candidate_id = c.id
-  where c.poll_id = p_poll_id
-    and c.id = any(p_pool)
-  group by c.id, c.name;
-
-  -- Walk score groups high to low, filling the two finalist slots. A group
-  -- that would overfill the remaining slots is the tie that needs breaking.
-  for v_score in select distinct total from _round order by total desc loop
-    exit when v_need <= 0;
-
-    select array_agg(cid order by cid) into v_group from _round where total = v_score;
-    v_grp_size := coalesce(array_length(v_group, 1), 0);
-
-    if v_grp_size <= v_need then
-      v_finalists := v_finalists || v_group;
-      v_need := v_need - v_grp_size;
-    else
-      select jsonb_agg(jsonb_build_object('id', cid, 'name', name, 'total_score', total) order by name)
-        into v_tied from _round where cid = any(v_group);
-      select jsonb_agg(jsonb_build_object('id', cid, 'name', name, 'value', five_stars) order by five_stars desc, name)
-        into v_fs from _round where cid = any(v_group);
-
-      if v_grp_size = 2 then
-        -- Two options for one slot: the single comparison between them, then
-        -- five-star votes, then the arbitrary-but-stable order by id. The pair
-        -- is named in alphabetical order, as the results page reads it.
-        select cid into v_a from _round where cid = any(v_group) order by name, cid limit 1;
-        select cid into v_b from _round where cid = any(v_group) and cid <> v_a;
-
-        select
-          (count(*) filter (where a_score > b_score))::int,
-          (count(*) filter (where b_score > a_score))::int,
-          (count(*) filter (where a_score = b_score))::int
-        into v_prefers_a, v_prefers_b, v_ties
-        from (
-          select
-            coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_a), 0) as a_score,
-            coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_b), 0) as b_score
-          from counted_ballots(p_poll_id) bal
-          where bal.poll_id = p_poll_id
-        ) v;
-
-        select jsonb_build_object(
-                 'a', v_a, 'a_name', ca.name,
-                 'b', v_b, 'b_name', cb.name,
-                 'prefers_a', v_prefers_a,
-                 'prefers_b', v_prefers_b,
-                 'ties', v_ties)
-          into v_matchup
-        from _round ca, _round cb
-        where ca.cid = v_a and cb.cid = v_b;
-
-        drop table if exists _tb;
-        create temp table _tb on commit drop as
-        with w as (
-          select
-            t.cid,
-            t.name,
-            t.five_stars,
-            case
-              when t.cid = v_a then (v_prefers_a > v_prefers_b)::int
-              else (v_prefers_b > v_prefers_a)::int
-            end as h2h_wins
-          from _round t
-          where t.cid = any(v_group)
-        )
-        select w.*, row_number() over (order by h2h_wins desc, five_stars desc, cid) as rn
-        from w;
-
-        select jsonb_agg(jsonb_build_object('id', cid, 'name', name, 'value', h2h_wins) order by h2h_wins desc, name)
-          into v_h2h from _tb;
-
-        if v_prefers_a <> v_prefers_b then
-          v_resolved := 'head_to_head';
-        elsif (select max(five_stars) <> min(five_stars) from _tb) then
-          v_resolved := 'five_star_votes';
-        else
-          v_resolved := 'random';
-        end if;
-
-        v_steps := jsonb_build_array(jsonb_build_object(
-          'rule', 'head_to_head',
-          'results', v_h2h,
-          'matchups', jsonb_build_array(v_matchup),
-          'decisive', v_resolved = 'head_to_head'));
-
-        if v_resolved <> 'head_to_head' then
-          v_steps := v_steps || jsonb_build_array(jsonb_build_object(
-            'rule', 'five_star_votes', 'results', v_fs, 'decisive', v_resolved = 'five_star_votes'));
-        end if;
-      else
-        -- Three or more for the slots left: five-star votes, then the
-        -- arbitrary-but-stable order by id.
-        drop table if exists _tb;
-        create temp table _tb on commit drop as
-        select
-          t.cid,
-          t.name,
-          t.five_stars,
-          row_number() over (order by t.five_stars desc, t.cid) as rn
-        from _round t
-        where t.cid = any(v_group);
-
-        -- Whatever separates the last advancing option from the first
-        -- eliminated one is what actually decided the tie.
-        select five_stars into v_fn from _tb where rn = v_need;
-        select five_stars into v_fn1 from _tb where rn = v_need + 1;
-
-        v_resolved := case when v_fn > v_fn1 then 'five_star_votes' else 'random' end;
-
-        v_steps := jsonb_build_array(jsonb_build_object(
-          'rule', 'five_star_votes', 'results', v_fs, 'decisive', v_resolved = 'five_star_votes'));
-      end if;
-
-      select array_agg(cid order by rn) into v_pick from _tb where rn <= v_need;
-      select jsonb_agg(jsonb_build_object('id', cid, 'name', name) order by rn)
-        into v_advanced from _tb where rn <= v_need;
-
-      v_tiebreaks := v_tiebreaks || jsonb_build_array(jsonb_build_object(
-        'tied_at', v_score,
-        'tied', v_tied,
-        'slots', v_need,
-        'steps', v_steps,
-        'resolved_by', v_resolved,
-        'advanced', v_advanced));
-
-      v_finalists := v_finalists || v_pick;
-      v_need := 0;
-    end if;
-  end loop;
-
-  -- Highest scorer first, so finalists[0] is the one the runoff labels as A.
-  select coalesce(array_agg(cid order by total desc, cid), '{}'::uuid[]) into v_finalists
-  from _round where cid = any(v_finalists);
-
-  -- A pool of one has nobody to run off against: it takes the place unopposed.
-  if array_length(v_finalists, 1) is distinct from 2 then
-    return jsonb_build_object(
-      'finalists', to_jsonb(v_finalists),
-      'tiebreaks', v_tiebreaks,
-      'runoff', null,
-      'winner_id', v_finalists[1]
-    );
-  end if;
-
-  v_a := v_finalists[1];
-  v_b := v_finalists[2];
-
-  select
-    count(*) filter (where a_score > b_score),
-    count(*) filter (where b_score > a_score),
-    count(*) filter (where a_score = b_score)
-  into v_prefers_a, v_prefers_b, v_ties
-  from (
-    select
-      bal.id,
-      coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_a), 0) as a_score,
-      coalesce((select score from scores where ballot_id = bal.id and candidate_id = v_b), 0) as b_score
-    from counted_ballots(p_poll_id) bal
-    where bal.poll_id = p_poll_id
-  ) t;
-
-  -- Read unconditionally: these ride along in the payload whether or not
-  -- they were needed, so a reader can check the tie-break that was not used.
-  select total, five_stars into v_ta, v_fa from _round where cid = v_a;
-  select total, five_stars into v_tb, v_fb from _round where cid = v_b;
-
-  if v_prefers_a > v_prefers_b then
-    v_winner := v_a; v_runoff_by := 'preference';
-  elsif v_prefers_b > v_prefers_a then
-    v_winner := v_b; v_runoff_by := 'preference';
-  else
-    -- A tied runoff goes to the higher total score.
-    if v_ta > v_tb then
-      v_winner := v_a; v_runoff_by := 'higher_score';
-    elsif v_tb > v_ta then
-      v_winner := v_b; v_runoff_by := 'higher_score';
-    -- Level on preference and on points alike, so fall through to the same
-    -- five-star count that settles a tie in the score round. Points come
-    -- first in both rounds; the narrower measure of enthusiasm is the last
-    -- word before the result is called a true tie.
-    elsif v_fa > v_fb then
-      v_winner := v_a; v_runoff_by := 'five_star_votes';
-    elsif v_fb > v_fa then
-      v_winner := v_b; v_runoff_by := 'five_star_votes';
-    else
-      v_winner := null; v_runoff_by := 'unresolved';
-    end if;
-  end if;
-
-  return jsonb_build_object(
-    'finalists', to_jsonb(v_finalists),
-    'tiebreaks', v_tiebreaks,
-    'runoff', jsonb_build_object(
-      'prefers_a', v_prefers_a,
-      'prefers_b', v_prefers_b,
-      'ties', v_ties,
-      'five_stars_a', v_fa,
-      'five_stars_b', v_fb,
-      'resolved_by', v_runoff_by
-    ),
-    'winner_id', v_winner
-  );
-end;
-$$;
-
-
-ALTER FUNCTION "public"."star_round"("p_poll_id" "uuid", "p_pool" "uuid"[]) OWNER TO "postgres";
-
-
 CREATE OR REPLACE FUNCTION "public"."submit_ballot"("p_poll_id" "uuid", "p_scores" "jsonb") RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
 declare
   v_ballot_id uuid;
-  v_item jsonb;
-  v_candidate_id uuid;
-  v_score int;
-  v_candidate_count int;
   v_given numeric;
   v_weight numeric;
 begin
@@ -9668,11 +9228,7 @@ begin
     raise exception 'You have already voted in this poll';
   end if;
 
-  select count(*) into v_candidate_count from candidates where poll_id = p_poll_id;
-
-  if jsonb_array_length(p_scores) is distinct from v_candidate_count then
-    raise exception 'Must submit a score for every option';
-  end if;
+  perform check_scores(p_poll_id, p_scores);
 
   -- An invitee is known by their address, so a sequential question finds
   -- their earlier weight without asking, and a question with weighted
@@ -9684,21 +9240,9 @@ begin
   values (p_poll_id, auth.uid(), v_given, v_weight)
   returning id into v_ballot_id;
 
-  for v_item in select * from jsonb_array_elements(p_scores)
-  loop
-    v_candidate_id := (v_item ->> 'candidate_id')::uuid;
-    v_score := (v_item ->> 'score')::int;
-
-    if v_score < 0 or v_score > 5 then
-      raise exception 'Score must be between 0 and 5';
-    end if;
-
-    if not exists (select 1 from candidates where id = v_candidate_id and poll_id = p_poll_id) then
-      raise exception 'Invalid option for this poll';
-    end if;
-
-    insert into scores (ballot_id, candidate_id, score) values (v_ballot_id, v_candidate_id, v_score);
-  end loop;
+  insert into scores (ballot_id, candidate_id, score)
+  select v_ballot_id, (e ->> 'candidate_id')::uuid, (e ->> 'score')::int
+  from jsonb_array_elements(p_scores) e;
 
   -- Here rather than in a trigger on the insert above, because the scores this
   -- ballot is made of were written after it.
@@ -9790,6 +9334,74 @@ ALTER FUNCTION "public"."suggest_options"("p_poll_id" "uuid", "p_options" "jsonb
 
 
 COMMENT ON FUNCTION "public"."suggest_options"("p_poll_id" "uuid", "p_options" "jsonb") IS 'Suggests several options at once to a poll that is collecting them, from inside the poll. One transaction; names already on the list are skipped. This is how a voter adds times to a time poll, where one gesture is a dozen windows.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."triptych_score_summary"("p_date" "date") RETURNS "jsonb"
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select jsonb_build_object(
+    'players', (select count(*) from triptych_scores where puzzle_date = p_date),
+    'scores', coalesce(
+      (select jsonb_object_agg(score, n)
+         from (select score, count(*) n from triptych_scores
+                where puzzle_date = p_date group by score) s),
+      '{}'::jsonb),
+    'correct', (
+      select jsonb_agg(coalesce(n, 0) order by i)
+        from generate_series(1, 10) i
+        left join (
+          select u.i, count(*) filter (where u.c) n
+            from triptych_scores t, unnest(t.correct) with ordinality u(c, i)
+           where t.puzzle_date = p_date
+           group by u.i
+        ) x using (i))
+  );
+$$;
+
+
+ALTER FUNCTION "public"."triptych_score_summary"("p_date" "date") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."triptych_score_summary"("p_date" "date") IS 'Triptych only (https://github.com/RobertPakko/triptych): the score histogram and per-answer counts for one puzzle.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  if p_date is null or p_player is null then
+    raise exception 'A puzzle date and a player are required';
+  end if;
+
+  -- Puzzles roll over at the player's local midnight, so a player east of
+  -- UTC can be up to a day ahead of the server. Triptych #1 is 2026-11-27.
+  if p_date < date '2026-11-27' or p_date > (now() at time zone 'utc')::date + 1 then
+    raise exception 'There is no puzzle on %', p_date;
+  end if;
+
+  if cardinality(p_correct) is distinct from 10 or array_position(p_correct, null) is not null then
+    raise exception 'A finished game has exactly ten answers';
+  end if;
+
+  -- The first finish from a device stands; replaying from the archive or
+  -- retrying after a dropped connection changes nothing.
+  insert into triptych_scores (puzzle_date, player_id, correct, score)
+  values (
+    p_date, p_player, p_correct,
+    (select count(*) from unnest(p_correct) c where c)
+  )
+  on conflict (puzzle_date, player_id) do nothing;
+end $$;
+
+
+ALTER FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) IS 'Triptych only (https://github.com/RobertPakko/triptych): records a finished game.';
 
 
 
@@ -10654,6 +10266,24 @@ COMMENT ON TABLE "public"."removed_polls" IS 'The polls each account has taken o
 
 
 
+CREATE TABLE IF NOT EXISTS "public"."triptych_scores" (
+    "puzzle_date" "date" NOT NULL,
+    "player_id" "uuid" NOT NULL,
+    "correct" boolean[] NOT NULL,
+    "score" smallint NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "triptych_scores_correct_ck" CHECK ((("cardinality"("correct") = 10) AND ("array_position"("correct", NULL::boolean) IS NULL))),
+    CONSTRAINT "triptych_scores_score_ck" CHECK ((("score" >= 0) AND ("score" <= 10)))
+);
+
+
+ALTER TABLE "public"."triptych_scores" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."triptych_scores" IS 'Used only by Triptych (https://github.com/RobertPakko/triptych), not by star-voting. One finished game per device per puzzle. Written by triptych_submit_score, read by triptych_score_summary.';
+
+
+
 ALTER TABLE ONLY "public"."account_carry_overs"
     ADD CONSTRAINT "account_carry_overs_pkey" PRIMARY KEY ("token");
 
@@ -10741,6 +10371,11 @@ ALTER TABLE ONLY "public"."scores"
 
 ALTER TABLE ONLY "public"."scores"
     ADD CONSTRAINT "scores_pkey" PRIMARY KEY ("id");
+
+
+
+ALTER TABLE ONLY "public"."triptych_scores"
+    ADD CONSTRAINT "triptych_scores_pkey" PRIMARY KEY ("puzzle_date", "player_id");
 
 
 
@@ -11112,6 +10747,9 @@ ALTER TABLE "public"."removed_polls" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."scores" ENABLE ROW LEVEL SECURITY;
 
 
+ALTER TABLE "public"."triptych_scores" ENABLE ROW LEVEL SECURITY;
+
+
 
 
 ALTER PUBLICATION "supabase_realtime" OWNER TO "postgres";
@@ -11371,6 +11009,10 @@ REVOKE ALL ON FUNCTION "public"."broadcast_poll_gone"() FROM PUBLIC;
 
 
 REVOKE ALL ON FUNCTION "public"."broadcast_poll_updated"() FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."check_scores"("p_poll_id" "uuid", "p_scores" "jsonb") FROM PUBLIC;
 
 
 
@@ -12114,10 +11756,6 @@ REVOKE ALL ON FUNCTION "public"."settle_winner_for_poll"() FROM PUBLIC;
 
 
 
-REVOKE ALL ON FUNCTION "public"."star_round"("p_poll_id" "uuid", "p_pool" "uuid"[]) FROM PUBLIC;
-
-
-
 REVOKE ALL ON FUNCTION "public"."submit_ballot"("p_poll_id" "uuid", "p_scores" "jsonb") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."submit_ballot"("p_poll_id" "uuid", "p_scores" "jsonb") TO "authenticated";
 
@@ -12130,6 +11768,20 @@ GRANT ALL ON FUNCTION "public"."suggest_option"("p_poll_id" "uuid", "p_name" "te
 
 REVOKE ALL ON FUNCTION "public"."suggest_options"("p_poll_id" "uuid", "p_options" "jsonb") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."suggest_options"("p_poll_id" "uuid", "p_options" "jsonb") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."triptych_score_summary"("p_date" "date") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."triptych_score_summary"("p_date" "date") TO "anon";
+GRANT ALL ON FUNCTION "public"."triptych_score_summary"("p_date" "date") TO "authenticated";
+GRANT ALL ON FUNCTION "public"."triptych_score_summary"("p_date" "date") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) TO "anon";
+GRANT ALL ON FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) TO "authenticated";
+GRANT ALL ON FUNCTION "public"."triptych_submit_score"("p_date" "date", "p_player" "uuid", "p_correct" boolean[]) TO "service_role";
 
 
 
@@ -12275,6 +11927,10 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."push_subscriptions
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "anon";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO "service_role";
+
+
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."triptych_scores" TO "service_role";
 
 
 
