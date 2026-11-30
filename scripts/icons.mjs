@@ -1,8 +1,8 @@
 // Draws the logo and every icon made from it: public/favicon.svg, logo.png,
 // icon-192.png, icon-512.png, icon-maskable-512.png and apple-touch-icon.png.
 // Run it after changing the logo: node scripts/icons.mjs
-// The link-preview image draws its own copy of the star (og-image.html, then
-// node scripts/og-image.mjs), and the intro's footage shows the header's
+// Then redraw the link-preview image, which shows favicon.svg
+// (node scripts/og-image.mjs). The intro's footage shows the header's
 // logo.png as it was when recorded. See "The icons" in AGENTS.md.
 // Needs the Chromium the browser suite uses (npx playwright install chromium).
 import { chromium } from '@playwright/test'

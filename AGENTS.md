@@ -1540,9 +1540,9 @@ The logo is a white star, its points rounded, fading to a pale lavender
 (`#e6dcff`) at its foot and lifted by a soft shadow, on a tile with a diagonal
 gradient from `#7d14ff` to `#47bfff`. **[`scripts/icons.mjs`](scripts/icons.mjs)
 draws every copy from one definition**: `public/favicon.svg` and the PNGs
-below. Change the logo there and run `node scripts/icons.mjs`; nothing else
-should hold its own drawing of the star except the link-preview image (see
-[Link previews](#link-previews)).
+below. Change the logo there and run `node scripts/icons.mjs`, then redraw the
+link-preview image, which shows `favicon.svg` (see [Link
+previews](#link-previews)). Nothing else holds its own drawing of the star.
 
 - `favicon.svg` is the whole tile, not the star alone: the star's colours only
   read against the gradient.
@@ -1882,10 +1882,13 @@ a `summary_large_image` card. The crawler runs no JavaScript.
 X draw a wide banner whatever the card type says, and crop a square to a
 zoomed band through its middle. It is opaque (some clients composite
 transparency onto black) and keeps everything inside the middle 1000×500,
-which no client trims. It is drawn from
+which no client trims. It is the logo itself (`favicon.svg`) beside the
+name and byline, on the sign-in email's lavender and in its text colours, so
+a shared link and an email look like one app. It is drawn from
 [`scripts/og-image.html`](scripts/og-image.html) by
-`node scripts/og-image.mjs`; redraw it if the logo's colours or the byline
-change.
+`node scripts/og-image.mjs`; redraw it if the logo or the byline changes.
+**Draw it on Windows**: the text is Segoe UI, and elsewhere it falls back to
+another face.
 
 **Every poll link gets the same card**: the part after `#` never leaves the
 browser, so GitHub Pages serves one `index.html` for every poll. A card per
