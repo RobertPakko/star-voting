@@ -69,12 +69,12 @@ test('a vote can be changed before the results are out', async ({ page }) => {
   await expect(page.getByText('Question 2 of 3', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: /What are we watching/ }).click()
 
-  await expect(page.getByText('Your vote is in')).toBeVisible()
+  // The card after voting, which offers the vote back.
   await page.getByRole('button', { name: 'Edit vote' }).click()
   const first = page.getByRole('radiogroup', { name: /^Score for / }).first()
   await pressStar(first, 2)
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await expect(page.getByText('Your vote is in')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit vote' })).toBeVisible()
   // A revision does not move anybody on.
   await expect(page.getByText('Question 1 of 3', { exact: true })).toBeVisible()
   await expectAccessible(page, 'the card after voting')
