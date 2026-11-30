@@ -41,6 +41,7 @@ supabase/migrations/  the schema, as ordered SQL files
 supabase/after-squash.sql  the statements a schema dump cannot carry
 supabase/functions/   Edge Functions: send-push, the half of a push notification Postgres cannot do
 scripts/         squash.sh (squashes the migrations); sample-poll.sh (records the sample poll);
+                 icons.mjs (draws the favicon, logo.png and the app icons);
                  og-image.mjs (draws the link-preview image from og-image.html);
                  intro/ (records the intro's app footage on the live site; record.mjs says how)
 test/            tally tests run against a throwaway Postgres; build-db.sh builds it
@@ -1535,15 +1536,30 @@ not under `assets/` and stay.
 
 ### The icons
 
-`public/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` and
-`apple-touch-icon.png` (180px) are the star of `favicon.svg` on a diagonal
-gradient from `#7d14ff` to `#47bfff`, as in `public/logo.png`:
+The logo is a white star, its points rounded, fading to a pale lavender
+(`#e6dcff`) at its foot and lifted by a soft shadow, on a tile with a diagonal
+gradient from `#7d14ff` to `#47bfff`. **[`scripts/icons.mjs`](scripts/icons.mjs)
+draws every copy from one definition**: `public/favicon.svg` and the PNGs
+below. Change the logo there and run `node scripts/icons.mjs`; nothing else
+should hold its own drawing of the star except the link-preview image (see
+[Link previews](#link-previews)).
 
-- the two `any` icons have rounded corners and are transparent outside them;
+- `favicon.svg` is the whole tile, not the star alone: the star's colours only
+  read against the gradient.
+- `logo.png` (512px, drawn by the header, the sign-in card, the intro's
+  flights and every email) has white outside its corners, which the header's
+  larger CSS radius clips away.
+- the two `any` icons, `icon-192.png` and `icon-512.png`, have rounded
+  corners and are transparent outside them;
 - the **maskable** one is square and full-bleed with the star inside the
   middle 80%, since Android crops it to the launcher's shape;
-- the **apple-touch-icon** is square and opaque: iOS applies its own mask and
-  composites transparency onto black.
+- the **apple-touch-icon** (180px) is square and opaque: iOS applies its own
+  mask and composites transparency onto black.
+
+**The intro's footage has the header's logo in it**, so a changed logo means
+recording the intro again, or swapping the logo in both videos and their
+posters. The film's own flying logo is `logo.png` and needs nothing. (The
+shortcut icons carry no star and are unaffected.)
 
 ### The colour of the status bar
 
@@ -1880,8 +1896,9 @@ Facebook would group and link every poll share to the poll list.
 
 Crawlers cache; Facebook's for weeks. Use [Facebook's Sharing
 Debugger](https://developers.facebook.com/tools/debug/) to refresh it. A post
-already made keeps the card it was given; a new filename for a changed image
-gets past every cache at once.
+already made keeps the card it was given. A changed image gets past every
+cache at once under a new address: bump the `?v=` on `og:image` in
+`index.html`.
 
 ## Push notifications
 
