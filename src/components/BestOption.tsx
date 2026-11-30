@@ -32,7 +32,7 @@ export function BestOption({
     <ChoiceModal kind="option" calendar={results.calendar} opened={opened} onClose={onClose}>
       <Stack gap="md">
         <Text fw={700} size="lg" ta="center" style={{ overflowWrap: 'anywhere' }}>
-          {choiceLabel('option', results.calendar)}: {winner ?? 'no winner'}
+          {choiceLabel('option', results.calendar)}: {winner ?? 'Tie'}
         </Text>
         <StarRounds source={source} results={results} />
       </Stack>
