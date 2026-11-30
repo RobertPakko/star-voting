@@ -95,11 +95,11 @@ export interface Poll {
   show_ballots: boolean
   /**
    * The tally (and, where published, the ballots) can be read while the poll
-   * is still taking votes. Frozen at creation; a live poll shows both voters
+   * is still taking votes. Frozen once anybody answers; a live poll shows both voters
    * and ballots, or neither. Optional until migration 0124 has landed.
    */
   live_results?: boolean
-  /** The options were collected from participants. Frozen at creation. */
+  /** The options were collected from participants. Frozen once anybody answers. */
   solicit_options: boolean
   /** When collecting ended and voting opened; null while collecting or if never collecting. */
   options_finalized_at: string | null
@@ -230,6 +230,26 @@ export interface AccountRead {
   your_scores: Record<string, number> | null
   /** Whether the reader removed the poll from their list. See lib/removedPolls.ts. */
   removed: boolean
+  /**
+   * What the creator's settings form needs; null for anybody else. See
+   * `poll_settings_info`. Optional until migration 0125 has landed.
+   */
+  settings?: PollSettingsInfo | null
+}
+
+/**
+ * Whether a poll's settings may still change -- nobody has answered and it
+ * is not closed -- and which combinations its questions rule out, as the
+ * create form rules them out.
+ */
+export interface PollSettingsInfo {
+  editable: boolean
+  /** An assignment or group formation, which must show who voted. */
+  names_voters: boolean
+  /** A sequential question: voters and ballots shown together, or neither. */
+  sequential: boolean
+  /** Weighted voters: both shown. */
+  weighted: boolean
 }
 
 /** An open poll to anyone holding the link. */

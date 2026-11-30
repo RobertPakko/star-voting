@@ -15,8 +15,10 @@ import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { supabase } from '../lib/supabase'
 import { ShareLink } from './ShareLink'
-import type { GroupQuestion, Poll, PollStatus } from '../lib/types'
+import { EditConfiguration } from './EditConfiguration'
+import type { GroupQuestion, Poll, PollSettingsInfo, PollStatus } from '../lib/types'
 import { shortPollId } from '../lib/pollId'
+import { expiresSoon } from '../lib/retention'
 
 /**
  * Creator-only lifecycle controls: everything the creator does to the *poll*,
@@ -53,6 +55,13 @@ import { shortPollId } from '../lib/pollId'
  * results permanently and for open polls it's the only way results are
  * ever revealed, since there is no roster to complete.
  *
+ * **Edit configuration or Duplicate.** A poll's settings are a
+ * promise to whoever answers it, so they can change only until somebody has
+ * (`poll_settings_editable`): until then the creator edits them in place,
+ * and there is nothing a copy would buy. From the first ballot or
+ * confirmation on, Duplicate is the way to different settings. (Both show in
+ * a poll's last month, when the retention note asks for a duplicate.)
+ *
  * Every button that changes the poll confirms in a modal first, and the modal
  * is where what it will do is spelled out. None of them carries a paragraph
  * of explanation out here beside it: the block would be unreadable, and the
@@ -62,6 +71,9 @@ import { shortPollId } from '../lib/pollId'
 export function CreatorControls({
   poll,
   status,
+  settings = null,
+  invitees = [],
+  named = false,
   optionCount,
   questions = [],
   editingOptions,
@@ -70,9 +82,26 @@ export function CreatorControls({
 }: {
   poll: Pick<
     Poll,
-    'id' | 'title' | 'mode' | 'closed_at' | 'group_id' | 'show_voters' | 'show_ballots'
+    | 'id'
+    | 'title'
+    | 'mode'
+    | 'closed_at'
+    | 'group_id'
+    | 'show_voters'
+    | 'show_ballots'
+    | 'solicit_options'
+    | 'live_results'
   >
   status: PollStatus
+  /**
+   * Whether the settings may still change, from the read that opened the
+   * page. Null from a database that does not say, which offers Duplicate.
+   */
+  settings?: PollSettingsInfo | null
+  /** The invite list's addresses, for naming voters on the way to showing them. */
+  invitees?: string[]
+  /** The invitees carry names. */
+  named?: boolean
   /** How many options the poll holds: the floor "Open poll" has to clear. */
   optionCount: number
   /**
@@ -102,6 +131,7 @@ export function CreatorControls({
   const [openOpened, openModal] = useDisclosure(false)
   const [lateEditOpened, lateEditModal] = useDisclosure(false)
   const [remindOpened, remindModal] = useDisclosure(false)
+  const [configOpened, configModal] = useDisclosure(false)
   // Set on a sent reminder so the button says so at once, rather than after
   // the re-read that `onChange` starts has landed.
   const [remindedHere, setRemindedHere] = useState(false)
@@ -257,6 +287,19 @@ export function CreatorControls({
   // A sequel's weights are read off each voter's published ballot, which a
   // poll that hides its ballots, or whose ballots carry no names, has none of.
   const canSequel = poll.show_ballots && poll.show_voters
+  // The settings can change until anybody answers, anywhere in the poll. The
+  // read that opened the page says so for the whole group; the live tick
+  // only re-reads this question's counts, which catch the first answer here
+  // at once (one on another question is refused by the database instead).
+  const answered =
+    status.is_closed ||
+    status.voted_count > 0 ||
+    status.confirmed_count > 0 ||
+    questions.some((question) => (question.voted_count ?? 0) > 0)
+  const configurable = Boolean(settings?.editable) && !answered
+  // In its last month the retention note tells the creator to duplicate the
+  // poll, so the button is there to press whatever else is.
+  const showDuplicate = !configurable || expiresSoon(status.expires_at)
 
   return (
     <Stack gap={2}>
@@ -351,15 +394,26 @@ export function CreatorControls({
                 Edit options
               </Button>
             )}
+            {configurable && (
+              <Button
+                variant="light"
+                onClick={configModal.open}
+                leftSection={<PencilSimpleIcon size={16} aria-hidden />}
+              >
+                Edit configuration
+              </Button>
+            )}
             {/* Opens the create form prefilled from this poll, so the copy can
                 be edited before it exists. */}
-            <Button
-              variant="light"
-              onClick={() => navigate(`/new?from=${shortPollId(pollId)}`)}
-              leftSection={<CopyIcon size={16} aria-hidden />}
-            >
-              Duplicate
-            </Button>
+            {showDuplicate && (
+              <Button
+                variant="light"
+                onClick={() => navigate(`/new?from=${shortPollId(pollId)}`)}
+                leftSection={<CopyIcon size={16} aria-hidden />}
+              >
+                Duplicate
+              </Button>
+            )}
             {/* The next poll of a sequence, filled in from this one's
                 published ballots: each voter's stars for the winner are added
                 to what they had given before. Only once there is a winner. */}
@@ -383,6 +437,19 @@ export function CreatorControls({
             </Button>
           </Group>
         </Stack>
+
+        {/* Mounted only while open, so it starts from the poll as it now is. */}
+        {configOpened && settings && (
+          <EditConfiguration
+            opened
+            onClose={configModal.close}
+            poll={poll}
+            info={settings}
+            invitees={invitees}
+            named={named}
+            onSaved={onChange}
+          />
+        )}
 
         <Modal
           opened={lateEditOpened}

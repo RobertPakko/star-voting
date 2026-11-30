@@ -1145,8 +1145,12 @@ and visibility is `is_poll_creator` / `is_invited_to_poll`, the same functions
 `polls_select` uses. One copy of every rule.
 
 **It does not replace the narrow reads.** The live tick is still `poll_status`
-alone on an invite poll (plus `open_poll_view` on an open one), because title,
-terms and questions are frozen at creation.
+alone on an invite poll (plus `open_poll_view` on an open one), because title
+and questions are frozen at creation, and the terms are frozen from the first
+answer (see [Poll settings are frozen once anybody
+answers](#poll-settings-are-frozen-once-anybody-answers)). A reader holding the
+page across a settings change sees the old terms until they reload; only the
+creator's own page re-reads on saving.
 
 **What the page draws rides along**: `results`, `ballots`, `invitees`,
 `your_scores` (on an invite poll with private ballots) and `removed`, each
@@ -2251,14 +2255,55 @@ suite can see.
 These are decisions, not accidents. Changing one changes a promise the app
 makes to the people voting.
 
-### Poll settings are frozen at creation
+### Poll settings are frozen once anybody answers
 
-Each poll fixes five things at creation — who can vote, whether its results
-are shown while it takes votes, whether respondents are shown, whether
-ballots are published, and where the options come from —
-and `authenticated` has no `UPDATE` grant on `polls`. Everything that moves
-afterwards moves through a `SECURITY DEFINER` function with its own rules
-(`close_poll`, `reopen_poll`, `finalize_options`, `creator_edit_options`, …).
+Each poll has five settings — who can vote, whether its results are shown
+while it takes votes, whether respondents are shown, whether ballots are
+published, and where the options come from. Each is a promise to the people
+answering, so **they can change until the first ballot or confirmation, in
+any question of the poll, and are frozen from then on**. A closed poll is
+frozen too. `authenticated` has no `UPDATE` grant on `polls`; everything that
+moves moves through a `SECURITY DEFINER` function with its own rules
+(`update_poll_settings`, `close_poll`, `reopen_poll`, `finalize_options`,
+`creator_edit_options`, …).
+
+**Edit configuration** in `CreatorControls`
+([`EditConfiguration`](src/components/EditConfiguration.tsx)) takes the place
+of **Duplicate** while the settings can change, since a copy of a poll nobody
+has answered buys nothing; from the first answer Duplicate is back. (Both
+show in a poll's last month, when `RetentionNote` asks for a duplicate.)
+`poll_page` carries `settings` to the creator (`poll_settings_info`): whether
+they can change, and which combinations the questions rule out.
+`71_settings_until_answered` covers the function.
+
+- **The create form's rules, again.** `update_poll_settings` refuses what
+  creation refuses: an assignment or group formation hiding its voters, a
+  sequence or live results showing only one of voters and ballots, weighted
+  voters without both, an anonymous account inviting, a poll leaving
+  collecting with a question under two options. The modal ties and holds the
+  switches as the create form does, in the same words
+  ([`settingsRules.ts`](src/lib/settingsRules.ts)).
+- **The whole group at once**, under `lock_poll`, as every setting is the
+  same on every question.
+- **A sequence or a weighting keeps who can vote**: its voters are addresses
+  on an invite poll and typed names on an open one, and nothing turns one
+  into the other.
+- **Becoming open removes the invite list.** An open poll has none
+  (`guard_invitee_changes`). The people already invited still hold the link,
+  which still opens the poll. **Becoming invite starts with nobody invited**;
+  the creator adds people from the roster, and each is sent an invitation as
+  usual.
+- **Hiding voters drops their names**, since only a poll showing its voters
+  names them; **showing them asks *Assign names to voters?*** as *Create
+  poll* does, on an invite poll with nobody named.
+- **Stopping collecting opens the poll for voting** on the options already
+  listed, and tells voters as *Open poll* does (`notify_poll_opened`).
+  Starting collecting again puts the poll back to collecting.
+- **No guard against the race.** A ballot cast at the moment the settings
+  change is cast under whichever settings the lock gives it, without the
+  voter being shown the change. The window is the creator editing as the
+  very first answer arrives, and it was judged not worth a check on every
+  submit.
 
 **A blank create form starts from the last poll's settings** — who can vote,
 the *Configuration* switches — kept per browser in
@@ -2689,8 +2734,8 @@ guarantee is an open poll voted in signed out.
   options, nobody can vote, until the list is opened for voting; from then the
   poll is like any other.
 
-`solicit_options` is the frozen setting; `options_finalized_at` is the state,
-set once. A poll is **collecting** when it solicits options, is not finalized
+`solicit_options` is the setting; `options_finalized_at` is the state, set
+once. A poll is **collecting** when it solicits options, is not finalized
 and is not closed — derived, never stored.
 
 The promise is that **everyone who votes scores the same list**:
@@ -2868,7 +2913,8 @@ poll.
 ### Showing results while a poll takes votes
 
 *Show in-progress results*, the first *Configuration* switch, makes a poll
-**live** (`polls.live_results`, frozen at creation): each question's tally,
+**live** (`polls.live_results`, one of the [poll
+settings](#poll-settings-are-frozen-once-anybody-answers)): each question's tally,
 and its sheet where ballots are published, can be read from its first ballot
 on, through either door, and both pages draw it under the question
 ([`LiveResults`](src/components/LiveResults.tsx)), re-read on every live
@@ -3096,8 +3142,11 @@ The creator's **Manage poll** block holds everything done to the *poll*:
 - **Send reminder** — on an invite poll taking votes; once per poll, then
   disabled as *Reminder sent*. See [Reminding the voters a poll is waiting
   on](#reminding-the-voters-a-poll-is-waiting-on).
-- **Duplicate** — opens the create form prefilled (options, invitees,
-  settings). Nothing is created until submit.
+- **Edit configuration** — the poll's settings, until anybody answers; see
+  [Poll settings are frozen once anybody
+  answers](#poll-settings-are-frozen-once-anybody-answers).
+- **Duplicate** — once anybody has answered; opens the create form
+  prefilled (options, invitees, settings). Nothing is created until submit.
 - **Delete poll** — removes the poll and every vote, permanently.
 
 Open, close, reopen, remind and delete confirm in a modal, and **the modal is

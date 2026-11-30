@@ -62,6 +62,7 @@ import type {
   Poll,
   PollOption,
   PollResults,
+  PollSettingsInfo,
   PollStatus,
 } from '../lib/types'
 
@@ -108,6 +109,8 @@ export function PollDetail({
   const [ballots, setBallots] = useState<BallotSheet | null>(null)
   const [invitees, setInvitees] = useState<Invitee[] | null>(null)
   const [yourScores, setYourScores] = useState<Record<string, number> | null>(null)
+  // The creator's settings form; only the whole-page read carries it.
+  const [settings, setSettings] = useState<PollSettingsInfo | null>(null)
   // Only the whole-page read carries this, so it is kept across narrow reads.
   const removedHere = useRemovedHere(poll ? (poll.group_id ?? poll.id) : undefined)
   const { heard: heardRemoved } = removedHere
@@ -184,13 +187,15 @@ export function PollDetail({
       setBallots(page.ballots)
       setInvitees(page.invitees)
       setYourScores(page.your_scores)
+      setSettings(page.settings ?? null)
       heardRemoved(page.removed)
       retention.current = page.status.expires_at
 
-      // An open poll read by its creator. Group marks first, then this
-      // question's view, which is newer.
+      // An open poll read by its creator. Set either way: a poll whose
+      // creator made it an invite poll has no view any more. Group marks
+      // first, then this question's view, which is newer.
+      setView(page.view)
       if (page.view) {
-        setView(page.view)
         marksFromGroup(page.questions)
         marksFromView(page.poll.id, page.view)
       }
@@ -728,6 +733,9 @@ export function PollDetail({
         <CreatorControls
           poll={poll}
           status={status}
+          settings={settings}
+          invitees={invitees?.map((invitee) => invitee.email ?? '').filter(Boolean)}
+          named={named}
           optionCount={optionList.length}
           questions={questions}
           editingOptions={editingOptions && editable}

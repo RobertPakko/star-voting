@@ -1,9 +1,5 @@
 import { Text } from '@mantine/core'
-
-/** How long before deletion the note starts saying it out loud. */
-const WARN_WITHIN_DAYS = 30
-
-const DAY_MS = 24 * 60 * 60 * 1000
+import { daysUntilDeleted, expiresSoon } from '../lib/retention'
 
 /**
  * When this poll will be deleted, for the person who can do something about
@@ -28,13 +24,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * showing when it is the real one.
  */
 export function RetentionNote({ expiresAt }: { expiresAt?: string | null }) {
-  if (!expiresAt) return null
+  const daysLeft = daysUntilDeleted(expiresAt)
+  if (!expiresAt || daysLeft === null) return null
 
   const when = new Date(expiresAt)
-  if (Number.isNaN(when.getTime())) return null
-
-  const daysLeft = Math.ceil((when.getTime() - Date.now()) / DAY_MS)
-  const soon = daysLeft <= WARN_WITHIN_DAYS
+  const soon = expiresSoon(expiresAt)
 
   return (
     <Text size="xs" c={soon ? 'orange' : 'dimmed'} ta="center">
