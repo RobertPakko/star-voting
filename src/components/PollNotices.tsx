@@ -44,15 +44,21 @@ export function NoResultsNotice({ inGroup }: { inGroup: boolean }) {
  * its last invitee votes, with nobody closing anything, while an open poll
  * waits for its creator to close it.
  */
-export type Reveal = { kind: 'invite' } | { kind: 'open'; isCreator: boolean }
+export type Reveal =
+  | { kind: 'open'; inProgressShown: boolean; isCreator: boolean }
+  | { kind: 'invite'; inProgressShown: boolean }
 
 function revealSentence(reveal: Reveal) {
+  const revealText = reveal.inProgressShown
+    ? 'The poll is locked once '
+    : 'Results are revealed once '
+
   if (reveal.kind === 'invite') {
-    return 'The poll locks automatically once everyone invited has voted.'
+    return revealText + 'everyone invited has voted.'
+  } else if (reveal.isCreator) {
+    return revealText + 'you close the poll.'
   }
-  return reveal.isCreator
-    ? 'Results are revealed once you close the poll.'
-    : 'Results are revealed once the poll is closed by its creator.'
+  return revealText + 'the poll is closed by its creator.'
 }
 
 /**

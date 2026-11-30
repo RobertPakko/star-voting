@@ -605,6 +605,7 @@ export function PollDetail({
                 <VoteForm
                   poll={poll}
                   options={options}
+                  inProgressShown={live}
                   voterName={invitedByName ? voterName : undefined}
                   yourName={yourName}
                   initial={revising}
@@ -619,6 +620,7 @@ export function PollDetail({
                 <Waiting
                   status={status}
                   pollId={poll.id}
+                  inProgressShown={live}
                   removed={removedHere.removed}
                   onRestored={removedHere.onRestored}
                   onRevise={setRevising}
@@ -638,6 +640,7 @@ export function PollDetail({
                 key={refreshKey}
                 poll={poll}
                 options={options}
+                inProgressShown={live}
                 voterName={invitedByName ? voterName : undefined}
                 yourName={yourName}
                 onVoted={advance ?? reloadPage}
@@ -754,6 +757,7 @@ export function PollDetail({
 function Waiting({
   status,
   pollId,
+  inProgressShown,
   removed,
   onRestored,
   onRevise,
@@ -762,6 +766,7 @@ function Waiting({
 }: {
   status: PollStatus
   pollId: string
+  inProgressShown: boolean
   removed?: boolean
   onRestored?: () => void
   /** The ballot came back: hand it to the page, which puts the form up. */
@@ -802,7 +807,7 @@ function Waiting({
           </Group>
           <Progress value={pct} />
           <Group justify="space-between" wrap="wrap" gap="sm">
-            <RevealNote reveal={{ kind: 'invite' }} canRevise grow />
+            <RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise grow />
             <Button
               variant="light"
               onClick={handleRevise}
@@ -871,6 +876,7 @@ function NotVoting({
 function VoteForm({
   poll,
   options,
+  inProgressShown,
   voterName,
   yourName,
   initial,
@@ -880,6 +886,7 @@ function VoteForm({
 }: {
   poll: Pick<Poll, 'id' | 'kind' | 'schedule' | 'group_id'>
   options: PollOption[]
+  inProgressShown: boolean
   /** Where the poll shows its voters by name: the box this ballot carries. */
   voterName?: VoterName
   /** The name the poll holds for this reader now, so an unchanged one isn't resent. */
@@ -935,7 +942,7 @@ function VoteForm({
           draft={draft}
           nameField={nameField}
           questionStrip={questionStrip}
-          note={<RevealNote reveal={{ kind: 'invite' }} canRevise />}
+          note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise />}
           beforeSubmit={checkName}
           onSubmit={send}
           onVoted={onVoted}
@@ -952,7 +959,7 @@ function VoteForm({
       draft={draft}
       nameField={nameField}
       questionStrip={questionStrip}
-      note={<RevealNote reveal={{ kind: 'invite' }} canRevise />}
+      note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise />}
       beforeSubmit={checkName}
       onSubmit={send}
       onVoted={onVoted}

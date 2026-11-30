@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState, type ReactNode } from 'react'
-import { Button, Card, Group, Stack, Text } from '@mantine/core'
+import { Button, Card, Group, Stack } from '@mantine/core'
 import { PencilSimpleIcon } from '@phosphor-icons/react'
 import { useAuth } from '../lib/auth'
 import { isSampleId, openPollRpc } from '../lib/samplePoll'
@@ -222,6 +222,7 @@ export function OpenPollPanel({
             pollId={pollId}
             view={view}
             isCreator={isCreator}
+            inProgressShown={live}
             voterName={needsName ? voterName : undefined}
             onRevised={onChanged}
             questionStrip={questionStrip}
@@ -236,6 +237,7 @@ export function OpenPollPanel({
             carried={view.sequential ? (view.carried_names ?? []) : undefined}
             listed={view.weighs_voters}
             isCreator={isCreator}
+            inProgressShown={live}
             onVoted={onFirstVote ?? onChanged}
             questionStrip={questionStrip}
           />
@@ -282,6 +284,7 @@ function Voted({
   pollId,
   view,
   isCreator,
+  inProgressShown,
   voterName,
   onRevised,
   questionStrip,
@@ -290,6 +293,7 @@ function Voted({
   pollId: string
   view: OpenPollView
   isCreator: boolean
+  inProgressShown: boolean
   /** Drawn disabled, showing the name on the ballot; Edit vote opens it again. */
   voterName?: VoterName
   onRevised: () => void
@@ -333,6 +337,7 @@ function Voted({
         options={view.options}
         initial={revising}
         voterName={voterName}
+        inProgressShown={inProgressShown}
         carried={
           view.sequential
             ? // The ballot's own name is claimed, so not among the names still
@@ -360,9 +365,11 @@ function Voted({
           {voterName && <VoterNameField name={voterName} disabled value={view.your_name ?? ''} />}
           {questionStrip}
           <Stack gap={2}>
-            <Text fw={500}>Your vote is in</Text>
             <Group justify="space-between" wrap="wrap" gap="sm">
-              <RevealNote reveal={{ kind: 'open', isCreator }} canRevise={!!scores} />
+              <RevealNote
+                reveal={{ kind: 'open', inProgressShown, isCreator }}
+                canRevise={!!scores}
+              />
               {scores && (
                 <Button
                   variant="light"
@@ -396,6 +403,7 @@ function OpenBallot({
   carried,
   listed,
   isCreator,
+  inProgressShown,
   initial,
   onVoted,
   onCancel,
@@ -416,6 +424,7 @@ function OpenBallot({
   /** Only the `carried` names may vote (weighted voters): a list to pick from. */
   listed?: boolean
   isCreator: boolean
+  inProgressShown: boolean
   /** The scores already on this ballot; absent when casting one. */
   initial?: Record<string, number>
   onVoted: () => void
@@ -486,7 +495,7 @@ function OpenBallot({
           draft={draft}
           nameField={nameField}
           questionStrip={questionStrip}
-          note={<RevealNote reveal={{ kind: 'open', isCreator }} canRevise />}
+          note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
           beforeSubmit={checkName}
           onSubmit={send}
           onVoted={onVoted}
@@ -503,7 +512,7 @@ function OpenBallot({
       draft={draft}
       nameField={nameField}
       questionStrip={questionStrip}
-      note={<RevealNote reveal={{ kind: 'open', isCreator }} canRevise />}
+      note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
       beforeSubmit={checkName}
       onSubmit={send}
       onVoted={onVoted}
