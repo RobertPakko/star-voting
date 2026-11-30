@@ -132,14 +132,14 @@ import { announce } from '../lib/announce'
  * Why the voter switch is on and fixed while a question is an option
  * assignment or group formation, each of which names voters.
  */
-const ASSIGNMENT_SHOWS_VOTERS = 'An option assignment says who gets which option.'
-const GROUPS_SHOW_VOTERS = 'Group formation says who is in which group.'
+const ASSIGNMENT_SHOWS_VOTERS = 'Required for option assignment.'
+const GROUPS_SHOW_VOTERS = 'Required for group formation.'
 /**
  * Why both switches are on and fixed while a question weighs its voters: a
  * weight the creator chose could read a private ballot off the totals, and
  * everybody can check the weights only on a published sheet.
  */
-const WEIGHTS_SHOWN = 'A weighted poll shows who voted and each ballot with its weight.'
+const WEIGHTS_SHOWN = 'Required for weighted polls.'
 
 /** The *Variant* select's value for none, which a Select needs as a string. */
 const NO_VARIANT = 'none'
@@ -1046,7 +1046,7 @@ export function CreatePoll() {
                 patchQuestion(questionIndex, { variant: v === NO_VARIANT ? null : (v as Variant) })
               }
               data={[
-                { value: NO_VARIANT, label: 'None' },
+                { value: NO_VARIANT, label: 'Default' },
                 ...variants.map((v) => ({ value: v, label: VARIANTS[v].label })),
               ]}
             />

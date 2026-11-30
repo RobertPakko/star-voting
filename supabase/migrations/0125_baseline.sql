@@ -89,8 +89,10 @@ CREATE TABLE IF NOT EXISTS "public"."polls" (
     "reminder_sent_at" timestamp with time zone,
     "results_announced_at" timestamp with time zone,
     "kind_value" numeric,
+    "live_results" boolean DEFAULT false NOT NULL,
     CONSTRAINT "polls_kind_ck" CHECK (("kind" = ANY (ARRAY['option'::"text", 'ranking'::"text", 'multiple'::"text", 'fractional'::"text", 'consensus'::"text", 'budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text", 'consensus_winners'::"text", 'groups'::"text", 'mixed_groups'::"text"]))),
     CONSTRAINT "polls_kind_value_ck" CHECK ((("kind_value" IS NULL) OR (("kind_value" = "trunc"("kind_value")) AND ((("kind" = ANY (ARRAY['ranking'::"text", 'multiple'::"text", 'consensus_winners'::"text", 'groups'::"text", 'mixed_groups'::"text"])) AND ("kind_value" >= (2)::numeric)) OR (("kind" = ANY (ARRAY['budget'::"text", 'ranking_budget'::"text", 'fractional_budget'::"text", 'assignment'::"text"])) AND ("kind_value" >= (1)::numeric)))))),
+    CONSTRAINT "polls_live_results_ck" CHECK (((NOT "live_results") OR ("show_voters" = "show_ballots"))),
     CONSTRAINT "polls_mode_ck" CHECK (("mode" = ANY (ARRAY['invite'::"text", 'open'::"text"]))),
     CONSTRAINT "polls_options_finalized_ck" CHECK ((("options_finalized_at" IS NULL) OR "solicit_options")),
     CONSTRAINT "polls_question_ck" CHECK (((("group_id" IS NULL) AND ("question_position" IS NULL) AND ("question_title" IS NULL)) OR (("group_id" IS NOT NULL) AND ("question_position" >= 1) AND ("question_title" IS NOT NULL)))),
@@ -163,6 +165,10 @@ COMMENT ON COLUMN "public"."polls"."results_announced_at" IS 'When the poll''s r
 
 
 COMMENT ON COLUMN "public"."polls"."kind_value" IS 'A number whose meaning belongs to the kind: the places to rank, the winners to choose (multiple winners, or consensus winners, which must have one), the budget, or the most options an option assignment gives one voter. Null where the kind takes none, or to show as many as the results hold (poll_results_rows()), or on an assignment for one option each; never null on a budget or consensus winners. Readers may look at the result with another number; this is where it opens.';
+
+
+
+COMMENT ON COLUMN "public"."polls"."live_results" IS 'Show the tally and, where published, the ballots while the poll is still taking votes. Frozen at creation. A live poll shows both its voters and its ballots or neither (polls_live_results_ck). The results are still final only at poll_results_revealed.';
 
 
 
@@ -334,7 +340,8 @@ begin
   -- Closed first: on a poll still taking votes that is the accurate answer,
   -- and "no votes were cast" would be a confusing thing to say about a poll
   -- people can still vote in.
-  if not (select bool_and(poll_gate_open(q.*)) from poll_group_members(v_poll) q) then
+  if not (v_poll.live_results
+          or (select bool_and(poll_gate_open(q.*)) from poll_group_members(v_poll) q)) then
     raise exception 'Results are not available until the poll is closed';
   end if;
 
@@ -384,7 +391,7 @@ begin
     raise exception 'No votes were cast in this poll';
   end if;
 
-  if not poll_results_revealed(v_poll) then
+  if not poll_results_readable(v_poll) then
     -- The two ways in, so the reader is told which one this poll has not
     -- reached. An open poll has only the close; an invite poll has the
     -- completion as well, and being told to wait for the close on a poll
@@ -925,6 +932,34 @@ ALTER FUNCTION "public"."begin_account_carry_over"() OWNER TO "postgres";
 
 
 COMMENT ON FUNCTION "public"."begin_account_carry_over"() IS 'Takes out a one-day ticket for the calling anonymous account, to be redeemed by finish_account_carry_over once the browser has signed in to a real account.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."broadcast_live_scores"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll uuid;
+begin
+  for v_poll in
+    select distinct b.poll_id
+    from new_rows s
+    join ballots b on b.id = s.ballot_id
+    join polls p on p.id = b.poll_id
+    where p.live_results
+  loop
+    perform broadcast_poll_change(v_poll);
+  end loop;
+  return null;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."broadcast_live_scores"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."broadcast_live_scores"() IS 'Announces a revised ballot on a poll that shows its results live, where the tally a watcher holds depends on the scores. Internal: the scores update trigger.';
 
 
 
@@ -1694,7 +1729,7 @@ $$;
 ALTER FUNCTION "public"."counting_a_group"() OWNER TO "postgres";
 
 
-CREATE OR REPLACE FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_option_descriptions" "text"[] DEFAULT NULL::"text"[], "p_solicit_options" boolean DEFAULT false, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric, "p_carried" "jsonb" DEFAULT NULL::"jsonb", "p_option_costs" numeric[] DEFAULT NULL::numeric[], "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb") RETURNS "uuid"
+CREATE OR REPLACE FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_option_descriptions" "text"[] DEFAULT NULL::"text"[], "p_solicit_options" boolean DEFAULT false, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric, "p_carried" "jsonb" DEFAULT NULL::"jsonb", "p_option_costs" numeric[] DEFAULT NULL::numeric[], "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb", "p_live_results" boolean DEFAULT false) RETURNS "uuid"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -1759,6 +1794,12 @@ begin
     p_kind_value
   );
 
+  -- After the row, so insert_poll_row stays the one shape for both creators;
+  -- polls_live_results_ck refuses a live poll showing only one of the two.
+  if coalesce(p_live_results, false) then
+    update polls set live_results = true where id = v_id;
+  end if;
+
   perform insert_carried_weights(v_id, p_carried);
   perform apply_invitee_names(v_id, p_invitee_names);
 
@@ -1767,14 +1808,14 @@ end;
 $$;
 
 
-ALTER FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") OWNER TO "postgres";
+ALTER FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb", "p_live_results" boolean) OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") IS 'Creates one poll with its options and its invitees. A time poll carries a schedule and options its creator''s browser enumerated from a painted calendar; the database stores it exactly as it stores any other poll. A time poll may collect its times from voters, through suggest_options. The kind also says which result the poll opens on; see polls.kind. p_carried makes it a sequential poll: see carried_weights. p_option_costs are each option''s number, paired by position with the options: a budget''s costs or an assignment''s places. p_invitee_names gives every invitee a name, from address to name, so the poll shows its voters by name rather than by address.';
+COMMENT ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb", "p_live_results" boolean) IS 'Creates one poll with its options and its invitees. A time poll carries a schedule and options its creator''s browser enumerated from a painted calendar; the database stores it exactly as it stores any other poll. A time poll may collect its times from voters, through suggest_options. The kind also says which result the poll opens on; see polls.kind. p_carried makes it a sequential poll: see carried_weights. p_option_costs are each option''s number, paired by position with the options: a budget''s costs or an assignment''s places. p_invitee_names gives every invitee a name, from address to name, so the poll shows its voters by name rather than by address. p_live_results shows the results while the poll takes votes; see polls.live_results.';
 
 
 
-CREATE OR REPLACE FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_solicit_options" boolean DEFAULT false, "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb") RETURNS "uuid"
+CREATE OR REPLACE FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text" DEFAULT 'invite'::"text", "p_show_voters" boolean DEFAULT true, "p_show_ballots" boolean DEFAULT false, "p_solicit_options" boolean DEFAULT false, "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb", "p_live_results" boolean DEFAULT false) RETURNS "uuid"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
@@ -1883,6 +1924,11 @@ begin
     end if;
   end loop;
 
+  -- One setting for the poll, so every question at once; see create_poll.
+  if coalesce(p_live_results, false) then
+    update polls set live_results = true where group_id = v_group_id;
+  end if;
+
   -- Once, after every question has its list: the names are the poll's, and
   -- apply_invitee_names writes them across the group.
   perform apply_invitee_names(v_first, p_invitee_names);
@@ -1892,10 +1938,10 @@ end;
 $$;
 
 
-ALTER FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") OWNER TO "postgres";
+ALTER FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb", "p_live_results" boolean) OWNER TO "postgres";
 
 
-COMMENT ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") IS 'Creates a poll that asks several questions: one poll row per question, sharing a group, a title, a description, an invite list and their settings. One transaction. Each question carries a kind of its own (and a time question a schedule, a ranking or multiple winners a number). A soliciting group collects options question by question and opens all of them at once; see finalize_options. p_invitee_names gives every invitee a name, as for create_poll.';
+COMMENT ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb", "p_live_results" boolean) IS 'Creates a poll that asks several questions: one poll row per question, sharing a group, a title, a description, an invite list and their settings. One transaction. Each question carries a kind of its own (and a time question a schedule, a ranking or multiple winners a number). A soliciting group collects options question by question and opens all of them at once; see finalize_options. p_invitee_names gives every invitee a name, as for create_poll. p_live_results as for create_poll.';
 
 
 
@@ -3105,34 +3151,15 @@ COMMENT ON FUNCTION "public"."insert_options"("p_poll" "public"."polls", "p_opti
 
 
 
-CREATE OR REPLACE FUNCTION "public"."insert_poll_row"("p_title" "text", "p_description" "text", "p_question_title" "text", "p_options" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_group_id" "uuid" DEFAULT NULL::"uuid", "p_question_position" integer DEFAULT NULL::integer, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric) RETURNS "uuid"
+CREATE OR REPLACE FUNCTION "public"."insert_poll_options"("p_poll_id" "uuid", "p_kind" "text", "p_options" "jsonb", "p_solicit_options" boolean) RETURNS "void"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
     AS $$
 declare
-  v_poll_id uuid;
   v_opts jsonb;
   v_item jsonb;
   i int;
 begin
-  -- A title is a line at the top of a card, and a description is the
-  -- paragraph under it. Both callers have trimmed by the time they arrive.
-  if length(p_title) > 100 then
-    raise exception 'That title is too long';
-  end if;
-
-  if length(p_description) > 500 then
-    raise exception 'That description is too long';
-  end if;
-
-  if p_kind = 'assignment' and not p_show_voters then
-    raise exception 'An option assignment says who gets which option, so it must show who voted';
-  end if;
-
-  if p_kind in ('groups', 'mixed_groups') and not p_show_voters then
-    raise exception 'Group formation says who is in which group, so it must show who voted';
-  end if;
-
   -- Drop blanks but keep the author's ordering, carrying each option's
   -- description along with it.
   select coalesce(jsonb_agg(
@@ -3151,14 +3178,38 @@ begin
     raise exception 'Add at least two options';
   end if;
 
-  -- The ceiling insert_option applies, applied here too. This path inserts
-  -- into `candidates` directly and checked nothing, so a poll created over
-  -- the cap up front was accepted while the same poll built one option at a
-  -- time was refused -- and the calendar is the first thing that can produce
-  -- a list long enough to find that gap.
+  -- The ceiling insert_option applies, applied here too, so a list sent
+  -- whole is held to what a list built one option at a time is.
   if jsonb_array_length(v_opts) > 500 then
     raise exception 'A poll can hold 500 options; this one has %', jsonb_array_length(v_opts);
   end if;
+
+  for i in 0 .. jsonb_array_length(v_opts) - 1 loop
+    v_item := v_opts -> i;
+    insert into candidates (poll_id, name, description, sort_order, kind_value)
+    values (p_poll_id, v_item ->> 'name', v_item ->> 'description', i,
+            option_cost(p_kind, v_item -> 'cost', v_item ->> 'name'));
+  end loop;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."insert_poll_options"("p_poll_id" "uuid", "p_kind" "text", "p_options" "jsonb", "p_solicit_options" boolean) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."insert_poll_options"("p_poll_id" "uuid", "p_kind" "text", "p_options" "jsonb", "p_solicit_options" boolean) IS 'Checks and inserts one poll row''s options, in order, dropping blanks: at least two unless the poll collects its options, at most 500, each with its description and its kind''s number. Internal: insert_poll_row and update_poll.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."insert_poll_row"("p_title" "text", "p_description" "text", "p_question_title" "text", "p_options" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_group_id" "uuid" DEFAULT NULL::"uuid", "p_question_position" integer DEFAULT NULL::integer, "p_kind" "text" DEFAULT 'option'::"text", "p_schedule" "jsonb" DEFAULT NULL::"jsonb", "p_kind_value" numeric DEFAULT NULL::numeric) RETURNS "uuid"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll_id uuid;
+  i int;
+begin
+  perform validate_poll_row(p_title, p_description, p_kind, p_show_voters);
 
   insert into polls (
     title, description, created_by, mode, show_voters, show_ballots,
@@ -3171,12 +3222,7 @@ begin
   )
   returning id into v_poll_id;
 
-  for i in 0 .. jsonb_array_length(v_opts) - 1 loop
-    v_item := v_opts -> i;
-    insert into candidates (poll_id, name, description, sort_order, kind_value)
-    values (v_poll_id, v_item ->> 'name', v_item ->> 'description', i,
-            option_cost(p_kind, v_item -> 'cost', v_item ->> 'name'));
-  end loop;
+  perform insert_poll_options(v_poll_id, p_kind, p_options, p_solicit_options);
 
   -- Every question carries the whole invite list, because that list is what
   -- the row-level security on this question's options and ballots reads.
@@ -4343,7 +4389,8 @@ begin
   -- An open poll's questions have only one way to stop, so the group-wide
   -- reveal here reads as "every question in it is closed" -- which is what a
   -- sheet of one question's ballots would otherwise get ahead of.
-  if not (select bool_and(poll_gate_open(q.*)) from poll_group_members(v_poll) q) then
+  if not (v_poll.live_results
+          or (select bool_and(poll_gate_open(q.*)) from poll_group_members(v_poll) q)) then
     raise exception 'Ballots are not available until the poll is closed';
   end if;
 
@@ -5114,6 +5161,7 @@ begin
       'mode', v_poll.mode,
       'show_voters', v_poll.show_voters,
       'show_ballots', v_poll.show_ballots,
+      'live_results', v_poll.live_results,
       'solicit_options', v_poll.solicit_options,
       'closed_at', v_poll.closed_at,
       -- When the poll was made, which the poll list needs to know where an
@@ -5454,7 +5502,7 @@ begin
     raise exception 'No votes were cast in this poll';
   end if;
 
-  if not poll_results_revealed(v_poll) then
+  if not poll_results_readable(v_poll) then
     -- The two ways in, so the reader is told which one this poll has not
     -- reached. An open poll has only the close; an invite poll has the
     -- completion as well, and being told to wait for the close on a poll that
@@ -5975,6 +6023,30 @@ $$;
 
 
 ALTER FUNCTION "public"."poll_consensus_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[], "p_winners" integer) OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_editable"("p_poll" "public"."polls") RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  -- The whole group: a ballot on question 3 was cast under the poll's terms,
+  -- which are the same on every question. A closed poll has finished, and
+  -- Reopen is the way back to one that can change.
+  select not exists (
+    select 1
+    from poll_group_members(p_poll) q
+    where q.closed_at is not null
+       or exists (select 1 from ballots b where b.poll_id = q.id)
+       or exists (select 1 from option_confirmations c where c.poll_id = q.id)
+  );
+$$;
+
+
+ALTER FUNCTION "public"."poll_editable"("p_poll" "public"."polls") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_editable"("p_poll" "public"."polls") IS 'Whether the poll may still be edited (update_poll): no question of it is closed or holds a ballot or a confirmation. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."poll_email_audience"("p_poll" "public"."polls", "p_include_creator" boolean, "p_actor" "text") RETURNS SETOF "text"
@@ -6994,6 +7066,7 @@ declare
   v_poll polls;
   v_creator boolean;
   v_revealed boolean;
+  v_readable boolean;
 begin
   select p.* into v_poll from polls p where p.id = p_poll_id;
 
@@ -7003,6 +7076,7 @@ begin
 
   v_creator := is_poll_creator(v_poll.id);
   v_revealed := poll_results_revealed(v_poll);
+  v_readable := poll_results_readable(v_poll);
 
   if v_creator or is_invited_to_poll(v_poll.id) then
     return jsonb_build_object(
@@ -7026,9 +7100,9 @@ begin
         when v_poll.mode = 'open' then open_poll_view(v_poll.id, p_voter_key)
         else null
       end,
-      'results', case when v_revealed then get_poll_results(v_poll.id) else null end,
+      'results', case when v_readable then get_poll_results(v_poll.id) else null end,
       'ballots', case
-        when v_revealed and v_poll.show_ballots then poll_ballots(v_poll.id)
+        when v_readable and v_poll.show_ballots then poll_ballots(v_poll.id)
         else null
       end,
       'invitees', case
@@ -7049,7 +7123,8 @@ begin
         then poll_ballot_scores(v_poll.id)
         else null
       end,
-      'removed', poll_is_removed(v_poll.id)
+      'removed', poll_is_removed(v_poll.id),
+      'editable', case when v_creator then poll_editable(v_poll) else null end
     );
   end if;
 
@@ -7058,9 +7133,9 @@ begin
       'kind', 'open',
       'view', open_poll_view(v_poll.id, p_voter_key),
       'questions', open_poll_group(v_poll.id),
-      'results', case when v_revealed then open_poll_results(v_poll.id) else null end,
+      'results', case when v_readable then open_poll_results(v_poll.id) else null end,
       'ballots', case
-        when v_revealed and v_poll.show_ballots then open_poll_ballots(v_poll.id)
+        when v_readable and v_poll.show_ballots then open_poll_ballots(v_poll.id)
         else null
       end,
       'removed', poll_is_removed(v_poll.id)
@@ -7255,6 +7330,25 @@ ALTER FUNCTION "public"."poll_results_audience"("p_poll" "public"."polls", "p_ac
 
 
 COMMENT ON FUNCTION "public"."poll_results_audience"("p_poll" "public"."polls", "p_actor" "text") IS 'Every address to tell that this poll has finished: every invitee, minus the creator where the poll was closed by hand rather than running out on its own, and minus whoever''s own vote or removal ended it. Internal.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_results_readable"("p_poll" "public"."polls") RETURNS boolean
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  -- No ballot can exist on a question still collecting its options, so a
+  -- ballot is enough to say the question is taking votes or has taken them.
+  select poll_results_revealed(p_poll)
+      or (p_poll.live_results
+          and exists (select 1 from ballots where poll_id = p_poll.id));
+$$;
+
+
+ALTER FUNCTION "public"."poll_results_readable"("p_poll" "public"."polls") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_results_readable"("p_poll" "public"."polls") IS 'Whether this question''s tally and published ballots may be read: the results are out (poll_results_revealed), or the poll shows its results live and this question has a ballot. Only the reads ask this; whatever depends on the results being final asks poll_results_revealed. Internal.';
 
 
 
@@ -9476,6 +9570,278 @@ COMMENT ON FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "tex
 
 
 
+CREATE OR REPLACE FUNCTION "public"."update_poll"("p_poll_id" "uuid", "p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_live_results" boolean, "p_invitee_names" "jsonb" DEFAULT NULL::"jsonb") RETURNS "uuid"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_first polls;
+  v_rows uuid[];
+  v_ids uuid[] := array[]::uuid[];
+  v_had int;
+  v_count int;
+  v_group uuid;
+  v_mails text[];
+  v_title text := trim(coalesce(p_title, ''));
+  v_description text := nullif(trim(coalesce(p_description, '')), '');
+  v_question jsonb;
+  v_question_title text;
+  v_kind text;
+  v_kind_value numeric;
+  v_schedule jsonb;
+  v_number int;
+  v_id uuid;
+  v_was_collecting boolean;
+  v_collecting boolean;
+  v_short record;
+  i int;
+begin
+  -- Before anything is read: a first ballot racing this waits for it, and is
+  -- then cast under whatever it left.
+  perform lock_poll(p_poll_id);
+
+  select * into v_poll from polls where id = p_poll_id and created_by = auth.uid();
+
+  if not found then
+    raise exception 'Poll not found';
+  end if;
+
+  if not poll_editable(v_poll) then
+    raise exception 'Somebody has already answered this poll, so it can no longer be edited';
+  end if;
+
+  -- create_poll's and create_poll_group's checks, in their words.
+  if p_mode is null or p_mode not in ('invite', 'open') then
+    raise exception 'Unknown poll mode';
+  end if;
+
+  if p_show_voters is null or p_show_ballots is null or p_solicit_options is null
+     or p_live_results is null then
+    raise exception 'Every setting needs a value';
+  end if;
+
+  if v_title = '' then
+    raise exception 'Title is required';
+  end if;
+
+  if p_questions is null or jsonb_typeof(p_questions) <> 'array' then
+    raise exception 'A poll needs a list of questions';
+  end if;
+
+  v_count := jsonb_array_length(p_questions);
+
+  if v_count < 1 then
+    raise exception 'A poll needs a question';
+  end if;
+
+  if v_count > 20 then
+    raise exception 'A poll can ask 20 questions; this one asks %', v_count;
+  end if;
+
+  -- guard_anonymous_polls asks this of a row being inserted; the rows kept
+  -- here are updated, so it is asked again.
+  if p_mode = 'invite' and is_anonymous_session() then
+    raise exception 'Sign in to invite people by email. A poll made without an account is open to anyone with its link.';
+  end if;
+
+  if p_live_results and p_show_voters <> p_show_ballots then
+    raise exception 'A poll showing in-progress results shows both who voted and the ballots, or neither';
+  end if;
+
+  if p_mode = 'invite' then
+    v_mails := normalize_invite_emails(p_emails);
+  end if;
+
+  select array_agg(q.id order by q.question_position nulls first)
+  into v_rows
+  from poll_group_members(v_poll) q;
+
+  select * into v_first from polls where id = v_rows[1];
+  v_had := array_length(v_rows, 1);
+  v_was_collecting := v_first.solicit_options and v_first.options_finalized_at is null;
+  -- Whether the poll is collecting once this lands: it starts soliciting, or
+  -- goes on collecting. One soliciting and already open for voting stays
+  -- open, so its options are a ballot and are held to two.
+  v_collecting := p_solicit_options and (v_was_collecting or not v_first.solicit_options);
+  -- One question is a poll, not a group of one; see create_poll_group.
+  v_group := case when v_count > 1 then coalesce(v_first.group_id, gen_random_uuid()) end;
+
+  -- Questions past the last go first, so nothing below is checked against
+  -- them. Their readers are told the question has gone (broadcast_poll_gone).
+  if v_had > v_count then
+    delete from polls where id = any(v_rows[v_count + 1 : v_had]);
+  end if;
+
+  for i in 0 .. v_count - 1 loop
+    v_question := p_questions -> i;
+    v_number := case when v_count > 1 then i + 1 end;
+
+    if jsonb_typeof(v_question) is distinct from 'object' then
+      raise exception 'Question % is not a question', i + 1;
+    end if;
+
+    v_question_title := null;
+    if v_count > 1 then
+      v_question_title := nullif(trim(coalesce(v_question ->> 'title', '')), '');
+
+      if v_question_title is null then
+        raise exception 'Question % needs a title', i + 1;
+      end if;
+
+      if length(v_question_title) > 100 then
+        raise exception 'The title of question % is too long', i + 1;
+      end if;
+    end if;
+
+    v_kind := coalesce(nullif(trim(coalesce(v_question ->> 'kind', '')), ''), 'option');
+    if jsonb_typeof(v_question -> 'kind_value') not in ('number', 'null') then
+      raise exception 'The number on question % is not a number', i + 1;
+    end if;
+    v_kind_value := (v_question ->> 'kind_value')::numeric;
+    perform validate_kind(v_kind, v_kind_value, v_number);
+
+    v_schedule := nullif(v_question -> 'schedule', 'null'::jsonb);
+    if v_schedule is not null then
+      perform validate_calendar_kind(v_kind, v_number);
+      perform validate_schedule(v_schedule);
+    end if;
+
+    if i < v_had then
+      -- A slot kept: its content rewritten in place.
+      v_id := v_rows[i + 1];
+      perform validate_poll_row(v_title, v_description, v_kind, p_show_voters);
+
+      -- The options and the listed voters are the question's, so they go
+      -- with what it asked. guard_options_frozen stands aside for the poll
+      -- named here, as for creator_edit_options.
+      perform set_config('app.editing_options', v_id::text, true);
+      delete from candidates where poll_id = v_id;
+      perform set_config('app.editing_options', '', true);
+      delete from carried_weights where poll_id = v_id;
+
+      -- Collecting is options_finalized_at being null on a soliciting poll,
+      -- so a poll that stops soliciting loses the column
+      -- (polls_options_finalized_ck) and one that starts again collects.
+      update polls set
+        title = v_title,
+        description = v_description,
+        question_title = v_question_title,
+        group_id = v_group,
+        question_position = v_number,
+        kind = v_kind,
+        schedule = v_schedule,
+        kind_value = v_kind_value,
+        mode = p_mode,
+        show_voters = p_show_voters,
+        show_ballots = p_show_ballots,
+        solicit_options = p_solicit_options,
+        live_results = p_live_results,
+        options_finalized_at = case when p_solicit_options then options_finalized_at end
+      where id = v_id;
+
+      perform insert_poll_options(v_id, v_kind, v_question -> 'options', v_collecting);
+    else
+      -- A new slot, at the end. Its invitees are inserted with it, and are
+      -- not emailed: only the first question is (trg_send_invite_email).
+      v_id := insert_poll_row(
+        v_title, v_description, v_question_title, v_question -> 'options', v_mails, p_mode,
+        p_show_voters, p_show_ballots, p_solicit_options, v_group, v_number, v_kind,
+        v_schedule, v_kind_value
+      );
+
+      -- One poll, one retention date (poll_expires_at), and one stage: a
+      -- question added to a poll already open for voting is open too.
+      update polls set
+        created_at = v_first.created_at,
+        live_results = p_live_results,
+        options_finalized_at = case when p_solicit_options and not v_collecting
+          then v_first.options_finalized_at end
+      where id = v_id;
+    end if;
+
+    v_ids := v_ids || v_id;
+  end loop;
+
+  -- insert_poll_row let a new question of a soliciting poll start short, as
+  -- creation does; where the poll is open for voting it is a ballot already,
+  -- and held to finalize_options' floor, named the same way.
+  if not v_collecting then
+    select q.question_title into v_short
+    from polls q
+    left join candidates c on c.poll_id = q.id
+    where q.id = any(v_ids)
+    group by q.id, q.question_position, q.question_title
+    having count(c.id) < 2
+    order by min(q.question_position) nulls first
+    limit 1;
+
+    if found then
+      if v_short.question_title is null then
+        raise exception 'Add at least two options';
+      end if;
+      raise exception 'Add at least two options to "%"', v_short.question_title;
+    end if;
+  end if;
+
+  -- The invite list, on every question. An open poll has none
+  -- (guard_invitee_changes); an invite poll keeps the rows of people still
+  -- on it and adds the rest, so only the people newly on it are emailed --
+  -- by the first question's insert, as at creation. Their invitation is
+  -- read off the poll as it now stands (poll_invite_kind).
+  if p_mode = 'open' then
+    delete from invited_voters where poll_id = any(v_ids);
+  else
+    delete from invited_voters
+    where poll_id = any(v_ids) and email <> all(coalesce(v_mails, array[]::text[]));
+
+    for i in 1 .. array_length(v_ids, 1) loop
+      insert into invited_voters (poll_id, email)
+      select v_ids[i], m
+      from unnest(coalesce(v_mails, array[]::text[])) with ordinality as t(m, ord)
+      where not exists (
+        select 1 from invited_voters iv where iv.poll_id = v_ids[i] and iv.email = m
+      )
+      order by ord;
+    end loop;
+  end if;
+
+  -- Names are the poll's and are given again whole, all or none, as at
+  -- creation (apply_invitee_names). Nobody has answered, so no invitee has
+  -- a name of their own worth keeping.
+  update invited_voters set name = null, voter_name = null
+  where poll_id = any(v_ids) and (name is not null or voter_name is not null);
+
+  if p_mode = 'invite' then
+    perform apply_invitee_names(v_ids[1], p_invitee_names);
+  end if;
+
+  -- After the invite list, which an invite poll's listed voters are checked
+  -- against.
+  for i in 1 .. array_length(v_ids, 1) loop
+    perform insert_carried_weights(
+      v_ids[i], p_questions -> (i - 1) -> 'carried', case when v_count > 1 then i end
+    );
+  end loop;
+
+  -- The invitations asked for options and the poll now asks for votes: the
+  -- same news finalize_options sends.
+  if v_was_collecting and not p_solicit_options then
+    perform notify_poll_opened(v_ids[1], false);
+  end if;
+
+  return v_ids[1];
+end;
+$$;
+
+
+ALTER FUNCTION "public"."update_poll"("p_poll_id" "uuid", "p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_live_results" boolean, "p_invitee_names" "jsonb") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."update_poll"("p_poll_id" "uuid", "p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_live_results" boolean, "p_invitee_names" "jsonb") IS 'The creator edits the whole poll -- title, description, invite list, settings and questions, in create_poll_group''s shape -- until anybody has answered it (poll_editable), under every rule creation applies. Questions are slots by position: the first row is kept (its id is the link), each kept row is rewritten in place with fresh options, new questions are added at the end and questions past the last are deleted. Only people newly on the invite list are emailed. A poll that stops collecting is announced as open for voting. Returns the first question''s id.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."validate_amount"("p_value" numeric, "p_what" "text") RETURNS "void"
     LANGUAGE "plpgsql" IMMUTABLE
     SET "search_path" TO 'public'
@@ -9627,6 +9993,39 @@ $$;
 
 
 ALTER FUNCTION "public"."validate_per_voter"("p_value" numeric, "p_which" "text") OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."validate_poll_row"("p_title" "text", "p_description" "text", "p_kind" "text", "p_show_voters" boolean) RETURNS "void"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  -- A title is a line at the top of a card, and a description is the
+  -- paragraph under it. Both callers have trimmed by the time they arrive.
+  if length(p_title) > 100 then
+    raise exception 'That title is too long';
+  end if;
+
+  if length(p_description) > 500 then
+    raise exception 'That description is too long';
+  end if;
+
+  if p_kind = 'assignment' and not p_show_voters then
+    raise exception 'An option assignment says who gets which option, so it must show who voted';
+  end if;
+
+  if p_kind in ('groups', 'mixed_groups') and not p_show_voters then
+    raise exception 'Group formation says who is in which group, so it must show who voted';
+  end if;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."validate_poll_row"("p_title" "text", "p_description" "text", "p_kind" "text", "p_show_voters" boolean) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."validate_poll_row"("p_title" "text", "p_description" "text", "p_kind" "text", "p_show_voters" boolean) IS 'The checks of one poll row that do not depend on its options: the title and description lengths, and the kinds that must show who voted. Internal: insert_poll_row and update_poll.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."validate_schedule"("p_schedule" "jsonb") RETURNS "void"
@@ -10559,6 +10958,10 @@ CREATE OR REPLACE TRIGGER "polls_settle_winner_closed" AFTER UPDATE OF "closed_a
 
 
 
+CREATE OR REPLACE TRIGGER "scores_broadcast_live_update" AFTER UPDATE ON "public"."scores" REFERENCING NEW TABLE AS "new_rows" FOR EACH STATEMENT EXECUTE FUNCTION "public"."broadcast_live_scores"();
+
+
+
 CREATE OR REPLACE TRIGGER "trg_clear_confirmation_for_uninvited" AFTER DELETE ON "public"."invited_voters" FOR EACH ROW EXECUTE FUNCTION "public"."clear_confirmation_for_uninvited"();
 
 
@@ -10999,6 +11402,10 @@ GRANT ALL ON FUNCTION "public"."begin_account_carry_over"() TO "authenticated";
 
 
 
+REVOKE ALL ON FUNCTION "public"."broadcast_live_scores"() FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."broadcast_poll_change"("p_poll_id" "uuid") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."broadcast_poll_change"("p_poll_id" "uuid") TO "service_role";
 
@@ -11064,13 +11471,13 @@ REVOKE ALL ON FUNCTION "public"."counting_a_group"() FROM PUBLIC;
 
 
 
-REVOKE ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb") TO "authenticated";
+REVOKE ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb", "p_live_results" boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."create_poll"("p_title" "text", "p_description" "text", "p_options" "text"[], "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_option_descriptions" "text"[], "p_solicit_options" boolean, "p_kind" "text", "p_schedule" "jsonb", "p_kind_value" numeric, "p_carried" "jsonb", "p_option_costs" numeric[], "p_invitee_names" "jsonb", "p_live_results" boolean) TO "authenticated";
 
 
 
-REVOKE ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb") TO "authenticated";
+REVOKE ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb", "p_live_results" boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."create_poll_group"("p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_invitee_names" "jsonb", "p_live_results" boolean) TO "authenticated";
 
 
 
@@ -11196,6 +11603,10 @@ REVOKE ALL ON FUNCTION "public"."insert_option"("p_poll" "public"."polls", "p_na
 
 
 REVOKE ALL ON FUNCTION "public"."insert_options"("p_poll" "public"."polls", "p_options" "jsonb") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."insert_poll_options"("p_poll_id" "uuid", "p_kind" "text", "p_options" "jsonb", "p_solicit_options" boolean) FROM PUBLIC;
 
 
 
@@ -11480,6 +11891,10 @@ REVOKE ALL ON FUNCTION "public"."poll_consensus_winners"("p_poll_id" "uuid", "p_
 
 
 
+REVOKE ALL ON FUNCTION "public"."poll_editable"("p_poll" "public"."polls") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."poll_email_audience"("p_poll" "public"."polls", "p_include_creator" boolean, "p_actor" "text") FROM PUBLIC;
 
 
@@ -11582,6 +11997,10 @@ REVOKE ALL ON FUNCTION "public"."poll_reminder_audience"("p_poll" "public"."poll
 
 
 REVOKE ALL ON FUNCTION "public"."poll_results_audience"("p_poll" "public"."polls", "p_actor" "text") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."poll_results_readable"("p_poll" "public"."polls") FROM PUBLIC;
 
 
 
@@ -11795,6 +12214,11 @@ GRANT ALL ON FUNCTION "public"."uninvite_voter"("p_poll_id" "uuid", "p_email" "t
 
 
 
+REVOKE ALL ON FUNCTION "public"."update_poll"("p_poll_id" "uuid", "p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_live_results" boolean, "p_invitee_names" "jsonb") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."update_poll"("p_poll_id" "uuid", "p_title" "text", "p_description" "text", "p_questions" "jsonb", "p_emails" "text"[], "p_mode" "text", "p_show_voters" boolean, "p_show_ballots" boolean, "p_solicit_options" boolean, "p_live_results" boolean, "p_invitee_names" "jsonb") TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."validate_amount"("p_value" numeric, "p_what" "text") FROM PUBLIC;
 
 
@@ -11816,6 +12240,10 @@ REVOKE ALL ON FUNCTION "public"."validate_kind"("p_kind" "text", "p_value" numer
 
 
 REVOKE ALL ON FUNCTION "public"."validate_per_voter"("p_value" numeric, "p_which" "text") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."validate_poll_row"("p_title" "text", "p_description" "text", "p_kind" "text", "p_show_voters" boolean) FROM PUBLIC;
 
 
 
@@ -11930,6 +12358,8 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."removed_polls" TO 
 
 
 
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."triptych_scores" TO "anon";
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."triptych_scores" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."triptych_scores" TO "service_role";
 
 
