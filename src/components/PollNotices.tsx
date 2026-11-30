@@ -48,7 +48,7 @@ export type Reveal = { kind: 'invite' } | { kind: 'open'; isCreator: boolean }
 
 function revealSentence(reveal: Reveal) {
   if (reveal.kind === 'invite') {
-    return 'Results unlock automatically once everyone invited has voted.'
+    return 'The poll locks automatically once everyone invited has voted.'
   }
   return reveal.isCreator
     ? 'Results are revealed once you close the poll.'

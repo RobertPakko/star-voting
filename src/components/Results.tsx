@@ -39,8 +39,15 @@ export function Results({
   meeting = null,
   options = [],
   version,
+  live = false,
 }: {
   source: ResultsSource
+  /**
+   * The poll is still taking votes (see `LiveResults`): the bar names the
+   * current winner in a colour of its own, pulses again when it changes, and
+   * offers nothing that only makes sense of a settled answer.
+   */
+  live?: boolean
   /**
    * Anything that changes when the page re-reads a poll whose tally can still
    * move (a live poll taking votes); each change reads the tally again, over
@@ -152,12 +159,13 @@ export function Results({
       <AnswerBar
         kind={tool}
         calendar={calendar}
+        live={live}
         name={raw ? formatWindow(raw, h24) : null}
         event={event}
       >
         {answers}
-        {event && <AddToCalendar event={event} />}
-        {level.length >= 2 && (
+        {event && !live && <AddToCalendar event={event} />}
+        {!live && level.length >= 2 && (
           <CoinFlip pollId={key} finalists={level} eventFor={meeting ? eventFor : undefined} />
         )}
       </AnswerBar>
@@ -165,7 +173,7 @@ export function Results({
   } else if (chosen) {
     // Several options are the answer, so the bar names only the kind.
     bar = (
-      <AnswerBar kind={tool} calendar={calendar}>
+      <AnswerBar kind={tool} calendar={calendar} live={live}>
         {answers}
       </AnswerBar>
     )
@@ -175,18 +183,19 @@ export function Results({
       <AnswerBar
         kind={tool}
         calendar={calendar}
+        live={live}
         name={nameById.get(shown.winner_id) ?? null}
         event={event}
       >
         {answers}
-        {event && <AddToCalendar event={event} />}
+        {event && !live && <AddToCalendar event={event} />}
       </AnswerBar>
     )
   } else {
     bar = (
-      <AnswerBar kind={tool} calendar={calendar} name={null}>
+      <AnswerBar kind={tool} calendar={calendar} live={live} name={null}>
         {answers}
-        {shown.finalists.length === 2 && (
+        {!live && shown.finalists.length === 2 && (
           <CoinFlip
             pollId={key}
             finalists={tiedPair(shown, nameById)}
@@ -254,15 +263,21 @@ export function Results({
  *
  * The buttons sit beside a short title and drop to a row of their own under a
  * long one; a long name wraps before it pushes them off.
+ *
+ * On a poll still taking votes (`live`) it is blue and reads *Current winner*,
+ * so it cannot be taken for the settled answer, and it pulses again whenever
+ * the name changes under a vote.
  */
 function AnswerBar({
   kind,
   calendar,
   name,
   event = null,
+  live = false,
   children,
 }: {
   kind: PollKind
+  live?: boolean
   /** Whether the options are a calendar's, which names the kind as times. */
   calendar: boolean
   name?: string | null
@@ -272,23 +287,45 @@ function AnswerBar({
 }) {
   const label = choiceLabel(kind, calendar)
   const none = name === null
+  const hue = live ? 'blue' : none ? 'orange' : 'green'
+  // A kind answered by several options has no one winner to name.
+  const heading = live
+    ? name === undefined
+      ? `Current ${label.toLowerCase()}`
+      : 'Current winner'
+    : label
+
+  // The arrival pulse again, when a live vote changes who is ahead. Under
+  // reduced motion there is no animation to restart.
+  const card = useRef<HTMLDivElement>(null)
+  const seen = useRef(name)
+  useEffect(() => {
+    if (seen.current === name) return
+    seen.current = name
+    if (!live) return
+    for (const animation of card.current?.getAnimations() ?? []) {
+      animation.cancel()
+      animation.play()
+    }
+  }, [name, live])
 
   return (
     <Card
+      ref={card}
       withBorder
-      bg={none ? 'var(--mantine-color-orange-light)' : 'var(--mantine-color-green-light)'}
+      bg={`var(--mantine-color-${hue}-light)`}
       className={classes.landed}
       style={
-        none
-          ? ({ '--landed-ring': 'var(--mantine-color-orange-filled)' } as React.CSSProperties)
-          : undefined
+        hue === 'green'
+          ? undefined
+          : ({ '--landed-ring': `var(--mantine-color-${hue}-filled)` } as React.CSSProperties)
       }
     >
       <Group justify="space-between" align="center" gap="sm">
         <Group gap={4} wrap="nowrap" align="center" style={{ minWidth: 0 }}>
           <Text fw={700} size="lg" style={{ overflowWrap: 'anywhere' }}>
-            {label}
-            {name !== undefined && <>: {name ?? 'no winner'}</>}
+            {heading}
+            {name !== undefined && <>: {name ?? (live ? 'tied' : 'no winner')}</>}
             {/* A time poll's meeting length, kept on one line. */}
             {event && (
               <>

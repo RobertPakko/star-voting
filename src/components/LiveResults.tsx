@@ -1,12 +1,12 @@
 import { Suspense } from 'react'
-import { Stack, Title } from '@mantine/core'
 import { Results } from './deferred'
 import { ResultsSkeleton } from './Skeletons'
 import type { ResultsSource } from './Results'
 import type { PollResults, PollSchedule } from '../lib/types'
 
 /**
- * The tally of a poll still taking votes, under a heading saying so. Drawn by
+ * The tally of a poll still taking votes, its bar naming the current winner
+ * (see `Results`' `live`). Drawn by
  * both poll pages under the question, where a finished poll draws its result.
  * `version` is whatever the page re-reads on each live signal, so the tally
  * follows the votes.
@@ -25,19 +25,15 @@ export function LiveResults({
   version: unknown
 }) {
   return (
-    <Stack gap={2}>
-      <Title order={2} size="h4">
-        Results so far
-      </Title>
-      <Suspense fallback={<ResultsSkeleton options={options.length || undefined} />}>
-        <Results
-          source={source}
-          initial={initial}
-          options={options}
-          meeting={meeting}
-          version={version}
-        />
-      </Suspense>
-    </Stack>
+    <Suspense fallback={<ResultsSkeleton options={options.length || undefined} />}>
+      <Results
+        source={source}
+        initial={initial}
+        options={options}
+        meeting={meeting}
+        version={version}
+        live
+      />
+    </Suspense>
   )
 }

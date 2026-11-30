@@ -2870,9 +2870,14 @@ poll.
 *Show in-progress results*, the first *Configuration* switch, makes a poll
 **live** (`polls.live_results`, frozen at creation): each question's tally,
 and its sheet where ballots are published, can be read from its first ballot
-on, through either door, and both pages draw it under the question as
-*Results so far* ([`LiveResults`](src/components/LiveResults.tsx)), re-read
-on every live signal.
+on, through either door, and both pages draw it under the question
+([`LiveResults`](src/components/LiveResults.tsx)), re-read on every live
+signal.
+
+- **The bar says *Current winner***, in blue rather than the settled green
+  (or the tie's orange), and replays its arrival pulse when the name changes
+  under a vote. It offers *More results* but not *Add to calendar* or the
+  coin, which belong to a settled answer.
 
 - **Readable is not final.** `poll_results_readable` is the reads' gate
   (`assert_results_readable`, `assert_open_results_readable`, both sheet
