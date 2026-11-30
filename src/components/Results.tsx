@@ -20,6 +20,7 @@ import { ResultsSkeleton } from './Skeletons'
 import { StarRounds } from './StarRounds'
 import { choiceLabel, choiceOfKind, chosenResult, isBudgetKind } from '../lib/choices'
 import { ChoiceBlurb } from './ChoiceBlurb'
+import { badgeColor } from '../lib/badgeColors'
 import { OptionDescriptions } from '../lib/optionDescriptions'
 import classes from './Results.module.css'
 
@@ -264,7 +265,8 @@ export function Results({
  * The buttons sit beside a short title and drop to a row of their own under a
  * long one; a long name wraps before it pushes them off.
  *
- * On a poll still taking votes (`live`) it is blue and reads *Current winner*,
+ * On a poll still taking votes (`live`) it takes the *In progress* badge's
+ * colour and reads *Current* before the kind's name,
  * so it cannot be taken for the settled answer, and it pulses again whenever
  * the name changes under a vote.
  */
@@ -287,13 +289,9 @@ function AnswerBar({
 }) {
   const label = choiceLabel(kind, calendar)
   const none = name === null
-  const hue = live ? 'blue' : none ? 'orange' : 'green'
-  // A kind answered by several options has no one winner to name.
-  const heading = live
-    ? name === undefined
-      ? `Current ${label.toLowerCase()}`
-      : 'Current winner'
-    : label
+  // Live, the colour of the *In progress* badge over the poll.
+  const hue = live ? badgeColor.outstanding : none ? 'orange' : 'green'
+  const heading = live ? `Current ${label.toLowerCase()}` : label
 
   // The arrival pulse again, when a live vote changes who is ahead. Under
   // reduced motion there is no animation to restart.
@@ -325,7 +323,7 @@ function AnswerBar({
         <Group gap={4} wrap="nowrap" align="center" style={{ minWidth: 0 }}>
           <Text fw={700} size="lg" style={{ overflowWrap: 'anywhere' }}>
             {heading}
-            {name !== undefined && <>: {name ?? (live ? 'tied' : 'no winner')}</>}
+            {name !== undefined && <>: {name ?? 'Tie'}</>}
             {/* A time poll's meeting length, kept on one line. */}
             {event && (
               <>

@@ -248,7 +248,7 @@ function Answer({
       {named && (
         <Stack gap="xs" align="center">
           <Text fw={700} size="lg" ta="center" style={{ overflowWrap: 'anywhere' }}>
-            {label}: {winner ? winner.name : 'no winner'}
+            {label}: {winner ? winner.name : 'Tie'}
           </Text>
           {winner
             ? event && <AddToCalendar event={event} />

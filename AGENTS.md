@@ -2363,7 +2363,7 @@ outcomes are distinct:
 | Badge | Means |
 | --- | --- |
 | the option's name | STAR elected it |
-| *Tied — no winner* | the election ran and settled nothing — see [Tie-breaks](#tie-breaks) |
+| *Tie* | the election ran and settled nothing — see [Tie-breaks](#tie-breaks) |
 | *Results ready* | finished, and this screen has no winner to name |
 
 *Results ready* is a real state, never a loading state: it is what a poll of
@@ -2924,8 +2924,9 @@ on, through either door, and both pages draw it under the question
 ([`LiveResults`](src/components/LiveResults.tsx)), re-read on every live
 signal.
 
-- **The bar says *Current winner***, in blue rather than the settled green
-  (or the tie's orange), and replays its arrival pulse when the name changes
+- **The bar names the kind with *Current* before it** (*Current best
+  option: Soup*), in the *In progress* badge's colour
+  (`badgeColor.outstanding`) rather than the settled green, and replays its arrival pulse when the name changes
   under a vote. It offers *More results* but not *Add to calendar* or the
   coin, which belong to a settled answer.
 
@@ -3617,7 +3618,7 @@ not ask for one, publishes its ballots), **Group formation** (wherever
 the poll shows who voted), and then the two variants a
 finished question can be counted with after the fact, the **Sequential
 variant** and the **Budget variant** (see below), each opening a modal; then *Add to calendar* under a time poll's
-winner or *Flip a coin* under *No winner*. One menu rather than a
+winner or *Flip a coin* under a *Tie*. One menu rather than a
 button each keeps the banner to the name and a control or two. **The modals
 are short**: no title, but the sentence that kind's card on `/choices` opens
 with, the kind's name in bold, ending in *Learn more* (`blurb` in
@@ -4379,7 +4380,7 @@ head-to-head step cannot be read without its matchup.
 
 ### Settling a tie with a coin
 
-When the card says **No winner**, every rule is spent. It carries **Flip a
+When the card names its answer as **Tie**, every rule is spent. It carries **Flip a
 coin**, whose modal names one finalist — or, on a consensus, one of the
 options level on every score, which can be more than two (`drawOne`, which
 for two is the same coin).
