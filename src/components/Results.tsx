@@ -38,8 +38,15 @@ export function Results({
   initial = null,
   meeting = null,
   options = [],
+  version,
 }: {
   source: ResultsSource
+  /**
+   * Anything that changes when the page re-reads a poll whose tally can still
+   * move (a live poll taking votes); each change reads the tally again, over
+   * the one on screen.
+   */
+  version?: unknown
   /**
    * The question's options as the page holds them, for each description's
    * info mark beside the option's name in whichever result names it.
@@ -87,7 +94,7 @@ export function Results({
     return () => {
       cancelled = true
     }
-  }, [kind, key])
+  }, [kind, key, version])
 
   if (error) {
     return (

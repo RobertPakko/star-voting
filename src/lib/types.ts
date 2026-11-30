@@ -93,6 +93,12 @@ export interface Poll {
    * so published-but-unnamed is a verifiable tally that names nobody.
    */
   show_ballots: boolean
+  /**
+   * The tally (and, where published, the ballots) can be read while the poll
+   * is still taking votes. Frozen at creation; a live poll shows both voters
+   * and ballots, or neither. Optional until migration 0124 has landed.
+   */
+  live_results?: boolean
   /** The options were collected from participants. Frozen at creation. */
   solicit_options: boolean
   /** When collecting ended and voting opened; null while collecting or if never collecting. */
@@ -291,6 +297,7 @@ export interface OpenPollView {
     mode: PollMode
     show_voters: boolean
     show_ballots: boolean
+    live_results?: boolean
     solicit_options: boolean
     closed_at: string | null
     created_at: string

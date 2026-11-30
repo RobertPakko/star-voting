@@ -176,6 +176,7 @@ export function CreatePoll() {
   const [openKey, setOpenKey] = useState<string | null>(null)
   // Without an account a poll can only be open (an invite poll sends email).
   const [mode, setMode] = useState<PollMode>(anonymous ? 'open' : defaults.mode)
+  const [liveResults, setLiveResults] = useState(defaults.liveResults)
   const [showVoters, setShowVoters] = useState(defaults.showVoters)
   const [showBallots, setShowBallots] = useState(defaults.showBallots)
   const [solicitOptions, setSolicitOptions] = useState(defaults.solicitOptions)
@@ -243,8 +244,11 @@ export function CreatePoll() {
     : GROUPS_SHOW_VOTERS
   // A weighted poll shows both: see WEIGHTS_SHOWN.
   const anyWeighted = questions.some((question) => variantOf(question) === 'weighted')
+  // Live results, watched beside the roster, say how each new voter scored,
+  // so a live poll is held to both or neither too.
+  const tiedSettings = anySequential || anyWeighted || liveResults
   const votersShown = showVoters || namingVoters || anyWeighted
-  const publishBallots = anyWeighted || (anySequential ? votersShown : showBallots)
+  const publishBallots = anyWeighted || (tiedSettings ? votersShown : showBallots)
   const shownBecause = anyWeighted ? WEIGHTS_SHOWN : namingVoters ? namesVoters : undefined
 
   // An invite poll's listed voters are its invitees: each sequential or
@@ -380,6 +384,7 @@ export function CreatePoll() {
       setTitle(source.title)
       setDescription(source.description ?? '')
       setMode(source.mode)
+      setLiveResults(source.live_results ?? false)
       setShowVoters(source.show_voters)
       setShowBallots(source.show_ballots)
       setSolicitOptions(source.solicit_options)
@@ -837,6 +842,7 @@ export function CreatePoll() {
           p_mode: mode,
           p_show_voters: votersShown,
           p_show_ballots: publishBallots,
+          p_live_results: liveResults,
           p_solicit_options: solicitOptions,
           p_invitee_names: inviteeNamesSent,
         })
@@ -848,6 +854,7 @@ export function CreatePoll() {
           p_mode: mode,
           p_show_voters: votersShown,
           p_show_ballots: publishBallots,
+          p_live_results: liveResults,
           p_solicit_options: solicitOptions,
           p_invitee_names: inviteeNamesSent,
           p_carried: only.carried ?? undefined,
@@ -881,6 +888,7 @@ export function CreatePoll() {
     savePollDefaults({
       // Without an account the mode was not a choice, so the saved one stands.
       mode: anonymous ? defaults.mode : mode,
+      liveResults,
       showVoters,
       showBallots: publishBallots,
       solicitOptions,
@@ -1428,7 +1436,13 @@ export function CreatePoll() {
         </Title>
         <Card withBorder p="sm">
           <Stack gap="sm">
-            {anySequential || anyWeighted ? (
+            <Switch
+              checked={liveResults}
+              onChange={(e) => setLiveResults(e.currentTarget.checked)}
+              label="Show in-progress results"
+            />
+
+            {tiedSettings ? (
               <Switch
                 checked={votersShown && publishBallots}
                 disabled={namingVoters || anyWeighted}

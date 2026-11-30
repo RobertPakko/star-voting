@@ -212,6 +212,7 @@ export type Database = {
           reminder_sent_at: string | null
           results_announced_at: string | null
           reopened_after_reveal: boolean
+          live_results: boolean
           schedule: Json | null
           show_ballots: boolean
           show_voters: boolean
@@ -238,6 +239,7 @@ export type Database = {
           question_title?: string | null
           reminder_sent_at?: string | null
           results_announced_at?: string | null
+          live_results?: boolean
           reopened_after_reveal?: boolean
           schedule?: Json | null
           show_ballots?: boolean
@@ -265,6 +267,7 @@ export type Database = {
           question_title?: string | null
           reminder_sent_at?: string | null
           results_announced_at?: string | null
+          live_results?: boolean
           reopened_after_reveal?: boolean
           schedule?: Json | null
           show_ballots?: boolean
@@ -416,6 +419,7 @@ export type Database = {
           p_emails: string[]
           p_invitee_names?: Json
           p_kind?: string
+          p_live_results?: boolean
           p_mode?: string
           p_option_costs?: number[]
           p_option_descriptions?: string[]
@@ -433,6 +437,7 @@ export type Database = {
           p_description: string
           p_emails: string[]
           p_invitee_names?: Json
+          p_live_results?: boolean
           p_mode?: string
           p_questions: Json
           p_show_ballots?: boolean

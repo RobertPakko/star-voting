@@ -569,10 +569,13 @@ Four rules govern the telling half:
   silent (`broadcast_poll_change` returns early when the poll is gone). **The
   nightly purge is silent too**: `purge_old_polls` sets `app.purging_polls`
   and the trigger stands down.
-- **A changed vote says nothing**, unless the voter's name changed. Nothing a
-  watcher can see before the results unlock is derived from a score, and past
-  the unlock no vote can change. There is no trigger on `scores` and none on
-  `UPDATE` of `ballots`; `open_poll_revise` announces only a changed name.
+- **A changed vote says nothing**, unless the voter's name changed or the
+  poll shows its results live. Nothing a watcher can see before the results
+  unlock is derived from a score, and past the unlock no vote can change; a
+  live poll's tally is the exception, so `scores_broadcast_live_update` (a
+  statement trigger on `UPDATE` of `scores`) announces a revision there and
+  nowhere else. There is none on `UPDATE` of `ballots`; `open_poll_revise`
+  otherwise announces only a changed name.
 
 **One funnel, and a page's own reads go through it.** `useLiveStream` returns
 a `reread`, and every page-initiated read (a vote, a confirmation, a page
@@ -2250,14 +2253,15 @@ makes to the people voting.
 
 ### Poll settings are frozen at creation
 
-Each poll fixes four things at creation — who can vote, whether respondents
-are shown, whether ballots are published, and where the options come from —
+Each poll fixes five things at creation — who can vote, whether its results
+are shown while it takes votes, whether respondents are shown, whether
+ballots are published, and where the options come from —
 and `authenticated` has no `UPDATE` grant on `polls`. Everything that moves
 afterwards moves through a `SECURITY DEFINER` function with its own rules
 (`close_poll`, `reopen_poll`, `finalize_options`, `creator_edit_options`, …).
 
 **A blank create form starts from the last poll's settings** — who can vote,
-the four *Configuration* switches — kept per browser in
+the *Configuration* switches — kept per browser in
 [`lib/pollDefaults.ts`](src/lib/pollDefaults.ts) and saved only when a poll is
 made, so an abandoned form changes nothing. A duplicate is filled from its
 source instead.
@@ -2641,7 +2645,8 @@ offers **From contacts** (the Contact Picker API). Both are in
 Rules:
 
 - **Ballots unlock on exactly the same terms as the results** — completion or
-  close, never earlier.
+  close, or on a live poll the first ballot (see [Showing results while a
+  poll takes votes](#showing-results-while-a-poll-takes-votes)).
 - **The creator gets no exception.** Hiding ballots is a promise to voters,
   not an access level.
 - **Your own ballot is not one of them.** On an invite poll with private
@@ -2859,6 +2864,36 @@ poll takes the button away.
 **A voter with the old list on screen** is refused on submit, not filed: both
 submit paths demand a score for every option and reject an id not on the
 poll.
+
+### Showing results while a poll takes votes
+
+*Show in-progress results*, the first *Configuration* switch, makes a poll
+**live** (`polls.live_results`, frozen at creation): each question's tally,
+and its sheet where ballots are published, can be read from its first ballot
+on, through either door, and both pages draw it under the question as
+*Results so far* ([`LiveResults`](src/components/LiveResults.tsx)), re-read
+on every live signal.
+
+- **Readable is not final.** `poll_results_readable` is the reads' gate
+  (`assert_results_readable`, `assert_open_results_readable`, both sheet
+  functions, and what `poll_page` carries); everything that waits for the
+  result to be settled — `results_available`, the kept winner, the results
+  email, the window for changing a vote, the invite list, the late-vote flag
+  — still asks `poll_results_revealed`. So a vote can still be changed, and
+  the poll finishes exactly as any other.
+- **Both or neither.** Watching the tally move as a name lands on the roster
+  says how that voter scored, so a live poll shows its voters and its ballots
+  or neither (`polls_live_results_ck`), and the form joins the two switches
+  as it does for a sequential poll. Neither still leaks an anonymous ballot to
+  somebody comparing tallies either side of a vote; live polls are not for
+  anything where that matters.
+- **Nothing on the poll's tags says it is live**, and the badge reads *In
+  progress* until it finishes.
+- **A changed vote is announced** on a live poll (see [Live
+  updates](#live-updates)).
+- **Every signal re-reads the tally**, chosen result included, for every
+  watcher. Cheap enough at this app's size; it is the first thing to look at
+  if it is not. `70_live_results` covers the rules.
 
 ### Changing your vote until the results are out
 

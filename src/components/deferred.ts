@@ -155,18 +155,19 @@ export const ScheduleBallots = deferred('ScheduleBallots', () =>
  * conditions — whether this reader voted, whether a ballot is being changed —
  * and restating them here would be a second copy of each to drift; a chunk
  * fetched that the page then does not draw costs a few kilobytes, once.
+ * A read carrying a tally counts as finished: a live poll's does before it is.
  */
 export function preloadCards(page: PollRead): Promise<void> {
   const facts =
     page.kind === 'account'
       ? {
-          finished: page.status.results_available,
+          finished: page.status.results_available || page.results != null,
           published: page.poll.show_ballots,
           time: page.poll.schedule != null,
         }
       : page.kind === 'open'
         ? {
-            finished: page.view.results_available,
+            finished: page.view.results_available || page.results != null,
             published: page.view.poll.show_ballots,
             time: page.view.poll.schedule != null,
           }

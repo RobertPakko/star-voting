@@ -1,7 +1,7 @@
 import type { PollMode } from './types'
 
 /**
- * The settings a new poll's form starts from: who can vote and the four
+ * The settings a new poll's form starts from: who can vote and the
  * switches under *Configuration*, as they were on the last poll this browser
  * made.
  *
@@ -18,6 +18,7 @@ import type { PollMode } from './types'
 
 export type PollDefaults = {
   mode: PollMode
+  liveResults: boolean
   showVoters: boolean
   showBallots: boolean
   solicitOptions: boolean
@@ -29,6 +30,7 @@ const STORAGE_KEY = 'star-voting:poll-defaults'
 /** A blank form's settings when nothing has been saved. */
 const FALLBACK: PollDefaults = {
   mode: 'invite',
+  liveResults: false,
   showVoters: false,
   showBallots: false,
   solicitOptions: false,
@@ -51,6 +53,7 @@ export function readPollDefaults(): PollDefaults {
     typeof stored[key] === 'boolean' ? stored[key] : FALLBACK[key]
   return {
     mode: stored.mode === 'open' || stored.mode === 'invite' ? stored.mode : FALLBACK.mode,
+    liveResults: flag('liveResults'),
     showVoters: flag('showVoters'),
     showBallots: flag('showBallots'),
     solicitOptions: flag('solicitOptions'),

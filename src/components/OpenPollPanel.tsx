@@ -13,6 +13,8 @@ import type { BallotScore } from './BallotFrame'
 import { CollectOptions, Confirmations } from './CollectOptions'
 import { Ballots, Results, TimeBallotCard, YourBallot } from './deferred'
 import { NameRoster } from './NameRoster'
+import { LiveResults } from './LiveResults'
+import { showsLiveResults } from '../lib/liveResults'
 import { NoResultsNotice, RevealNote } from './PollNotices'
 import { BallotsSkeleton, QuestionSkeleton, ResultsSkeleton, YourBallotSkeleton } from './Skeletons'
 import { SmoothHeight } from './SmoothHeight'
@@ -201,6 +203,15 @@ export function OpenPollPanel({
     )
   }
 
+  // A live poll's tally so far, in the order a finished poll draws its own:
+  // the tally, the roster, the sheet. Each new view re-reads them.
+  const live = showsLiveResults({
+    live: view.poll.live_results,
+    soliciting: view.soliciting,
+    finished,
+    votedCount: view.voted_count,
+  })
+
   // Only the card that swaps moves its height: the roster under it is pushed
   // down as it grows, rather than sitting inside the clip and being uncovered.
   return (
@@ -231,7 +242,34 @@ export function OpenPollPanel({
         )}
       </SmoothHeight>
 
+      {live && (
+        <LiveResults
+          source={{ kind: 'open', pollId }}
+          initial={results}
+          options={view.options}
+          meeting={
+            view.poll.schedule ? { title: view.poll.title, schedule: view.poll.schedule } : null
+          }
+          version={view}
+        />
+      )}
+
       {participation}
+
+      {live && view.poll.show_ballots && (
+        <Suspense
+          fallback={<BallotsSkeleton rows={view.voted_count || undefined} schedule={schedule} />}
+        >
+          <Ballots
+            source={{ kind: 'open', pollId }}
+            title={view.poll.title}
+            question={view.poll.question_title}
+            initial={ballots}
+            schedule={schedule}
+            version={view}
+          />
+        </Suspense>
+      )}
     </Stack>
   )
 }

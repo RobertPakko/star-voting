@@ -30,6 +30,8 @@ import { QuestionStrip } from '../components/QuestionStrip'
 import { SmoothHeight } from '../components/SmoothHeight'
 import { Banners } from '../components/Banners'
 import { RetentionNote } from '../components/RetentionNote'
+import { LiveResults } from '../components/LiveResults'
+import { showsLiveResults } from '../lib/liveResults'
 import { Ballots, preloadCards, Results, TimeBallotCard, YourBallot } from '../components/deferred'
 import {
   BallotsSkeleton,
@@ -440,6 +442,16 @@ export function PollDetail({
       ? done.server(opening)
       : status.voted
   const tallied = status.results_available
+  // An invite poll's tally so far, where it was made live; an open poll's is
+  // drawn by OpenPollPanel. Each tick's status re-reads it.
+  const live =
+    !isOpen &&
+    showsLiveResults({
+      live: poll.live_results,
+      soliciting: status.soliciting,
+      finished,
+      votedCount: status.voted_count,
+    })
 
   // A first ballot carries the reader on to the next question they owe. See
   // lib/nextQuestion.ts.
@@ -644,6 +656,16 @@ export function PollDetail({
         )}
       </SmoothHeight>
 
+      {showing && live && (
+        <LiveResults
+          source={{ kind: 'poll', pollId: poll.id }}
+          initial={results}
+          options={optionList}
+          meeting={poll.schedule ? { title: poll.title, schedule: poll.schedule } : null}
+          version={status}
+        />
+      )}
+
       {/* Nothing below is drawn mid-crossing: it would be pushed down when the
           question's half lands. The roster is present exactly when `poll_page`
           carried one (the creator, or a poll that shows respondents). */}
@@ -663,7 +685,7 @@ export function PollDetail({
       )}
 
       {/* Invite polls only; OpenPollPanel already draws an open poll's ballots. */}
-      {showing && !isOpen && status.results_available && poll.show_ballots && (
+      {showing && !isOpen && (status.results_available || live) && poll.show_ballots && (
         <Suspense
           fallback={
             <BallotsSkeleton
@@ -678,6 +700,7 @@ export function PollDetail({
             question={poll.question_title}
             initial={ballots}
             schedule={poll.schedule ?? null}
+            version={live ? status : undefined}
           />
         </Suspense>
       )}

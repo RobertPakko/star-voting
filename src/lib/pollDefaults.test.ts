@@ -22,6 +22,7 @@ function memoryStorage(): Storage {
 
 const FALLBACK = {
   mode: 'invite',
+  liveResults: false,
   showVoters: false,
   showBallots: false,
   solicitOptions: false,
@@ -40,6 +41,7 @@ describe('poll defaults', () => {
   test('come back as they were saved', () => {
     const saved = {
       mode: 'open',
+      liveResults: true,
       showVoters: true,
       showBallots: true,
       solicitOptions: false,

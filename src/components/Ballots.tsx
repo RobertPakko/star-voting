@@ -36,8 +36,11 @@ export function Ballots({
   question,
   initial = null,
   schedule = null,
+  version,
 }: {
   source: BallotsSource
+  /** As for `Results`: a change reads the sheet again, over the one on screen. */
+  version?: unknown
   /**
    * What the poll is called, and what this question of it asks -- the two
    * halves of the downloaded file's name, and nothing else. Both optional:
@@ -105,7 +108,7 @@ export function Ballots({
     return () => {
       cancelled = true
     }
-  }, [kind, key])
+  }, [kind, key, version])
 
   if (error) {
     return (
