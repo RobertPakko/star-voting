@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { AddressBookIcon, CopyIcon, InfoIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
+import {
+  AddressBookIcon,
+  CheckIcon,
+  CopyIcon,
+  InfoIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@phosphor-icons/react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ActionIcon,
@@ -120,7 +127,19 @@ import {
 } from '../lib/choices'
 import { usePageTitle } from '../lib/pageTitle'
 import { announce } from '../lib/announce'
-import { ASSIGNMENT_SHOWS_VOTERS, GROUPS_SHOW_VOTERS, WEIGHTS_SHOWN } from '../lib/settingsRules'
+
+/**
+ * Why the voter switch is on and fixed while a question is an option
+ * assignment or group formation, each of which names voters.
+ */
+const ASSIGNMENT_SHOWS_VOTERS = 'An option assignment says who gets which option.'
+const GROUPS_SHOW_VOTERS = 'Group formation says who is in which group.'
+/**
+ * Why both switches are on and fixed while a question weighs its voters: a
+ * weight the creator chose could read a private ballot off the totals, and
+ * everybody can check the weights only on a published sheet.
+ */
+const WEIGHTS_SHOWN = 'A weighted poll shows who voted and each ballot with its weight.'
 
 /** The *Variant* select's value for none, which a Select needs as a string. */
 const NO_VARIANT = 'none'
@@ -132,7 +151,6 @@ const ADD_QUESTION = 'add-question'
 const optionNameId = (key: string) => `option-name-${key}`
 
 export function CreatePoll() {
-  usePageTitle('New poll')
   const { session, anonymous } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -142,6 +160,12 @@ export function CreatePoll() {
   const fromParam = searchParams.get('from') ?? sequelParam
   const duplicateOf = fromParam && pollIdFromParam(fromParam)
   const sequel = Boolean(sequelParam)
+  // Editing a poll nobody has answered yet: the form is filled from it as a
+  // duplicate is, and saving rewrites it in place (`update_poll`).
+  const editParam = searchParams.get('edit')
+  const editing = editParam ? pollIdFromParam(editParam) : null
+  const sourceId = editing || duplicateOf
+  usePageTitle(editing ? 'Edit poll' : 'New poll')
 
   // The last poll's settings; a duplicate is filled from its source instead.
   const [defaults] = useState(readPollDefaults)
@@ -178,7 +202,9 @@ export function CreatePoll() {
   const [error, setError] = useState<string | null>(null)
   // Errors are shown from the first submit on.
   const [showErrors, setShowErrors] = useState(false)
-  const [prefilling, setPrefilling] = useState(Boolean(duplicateOf))
+  const [prefilling, setPrefilling] = useState(Boolean(sourceId))
+  // Why a poll asked to be edited cannot be, in place of the form.
+  const [editRefused, setEditRefused] = useState<string | null>(null)
   // A duplicated time poll asks for its new first day before the form; see DuplicateDates.
   const [datePick, setDatePick] = useState<{
     /** The copied poll's first day, across its time questions. */
@@ -339,10 +365,28 @@ export function CreatePoll() {
   // Duplicating fills the form from the source poll; nothing is created until
   // submit. Read through ordinary RLS, so only a poll the user can see.
   useEffect(() => {
-    if (!duplicateOf) return
+    if (!sourceId) return
     let cancelled = false
 
     async function prefill(sourceId: string) {
+      // An edit asks first whether there is anything left to edit: the
+      // database refuses once anybody has answered, and the form should not
+      // be filled in only to be turned down.
+      if (editing) {
+        const { data } = await supabase.rpc('poll_page', { p_poll_id: sourceId })
+        if (cancelled) return
+        const page = data as { kind?: string; editable?: boolean | null } | null
+        if (page?.kind !== 'account' || page.editable !== true) {
+          setEditRefused(
+            page?.editable === false
+              ? 'Somebody has already answered this poll, or it has been closed, so it can no longer be edited. You can duplicate it instead.'
+              : "That poll couldn't be found to edit. It may have been deleted, or it isn't one of yours.",
+          )
+          setPrefilling(false)
+          return
+        }
+      }
+
       const pollRes = await supabase
         .from('polls')
         .select('*, candidates(*)')
@@ -352,7 +396,9 @@ export function CreatePoll() {
       if (cancelled) return
 
       if (pollRes.error) {
-        setError(`Couldn't load the poll to duplicate: ${pollRes.error.message}`)
+        setError(
+          `Couldn't load the poll to ${editing ? 'edit' : 'duplicate'}: ${pollRes.error.message}`,
+        )
         setPrefilling(false)
         return
       }
@@ -361,7 +407,7 @@ export function CreatePoll() {
       // security answers the same way. The form is left blank to fill in.
       if (!pollRes.data) {
         setError(
-          "That poll couldn't be found to duplicate. It may have been deleted, or it isn't one of yours.",
+          `That poll couldn't be found to ${editing ? 'edit' : 'duplicate'}. It may have been deleted, or it isn't one of yours.`,
         )
         setPrefilling(false)
         return
@@ -441,8 +487,11 @@ export function CreatePoll() {
             isDaily(drawn) || drawn.granularity === grid.granularity
               ? read
               : regrid(read, grid.granularity, drawn.granularity, toMinutes(hours.start))
-          const renewed = carryForward(copied, todayIn(grid.timezone))
-          if (copied.size > 0) {
+          // A copy moves forward past today; an edit keeps its dates.
+          const renewed = editing
+            ? { bounds: copied, weeks: 0 }
+            : carryForward(copied, todayIn(grid.timezone))
+          if (copied.size > 0 && !editing) {
             copiedTimes.set(blank.key, copied)
             clock.today ??= todayIn(grid.timezone)
           }
@@ -583,11 +632,11 @@ export function CreatePoll() {
       setPrefilling(false)
     }
 
-    prefill(duplicateOf)
+    prefill(sourceId)
     return () => {
       cancelled = true
     }
-  }, [duplicateOf, myEmail, sequel])
+  }, [sourceId, editing, myEmail, sequel])
 
   function patchOptions(question: number, edit: (options: OptionDraft[]) => OptionDraft[]) {
     setQuestions((prev) =>
@@ -809,23 +858,51 @@ export function CreatePoll() {
         ? Object.fromEntries(allEmails.map((email) => [email, inviteeNames[email]?.trim() ?? '']))
         : undefined
 
+    // Each option's number goes as what its kind calls it: `cost` or `places`.
+    const groupQuestions = cleaned.map(({ options, ...question }) => {
+      const numbered = optionNumberOf(question.kind)
+      return {
+        ...question,
+        options: options.map(({ number, ...o }) => (numbered ? { ...o, [numbered]: number } : o)),
+      }
+    })
+
     setSubmitting(true)
+
+    // An edit is one call whatever the poll asks, in the group's shape; the
+    // database keeps the first question's row, which is the poll's link.
+    if (editing) {
+      const { error: rpcError } = await supabase.rpc('update_poll', {
+        p_poll_id: editing,
+        p_title: title.trim(),
+        p_description: description.trim(),
+        p_questions: groupQuestions,
+        p_emails: isOpen ? [] : allEmails,
+        p_mode: mode,
+        p_show_voters: votersShown,
+        p_show_ballots: publishBallots,
+        p_live_results: liveResults,
+        p_solicit_options: solicitOptions,
+        p_invitee_names: inviteeNamesSent,
+      })
+      setSubmitting(false)
+      setNamingOpen(false)
+      if (rpcError) {
+        setError(rpcError.message)
+        return
+      }
+      notifications.show({ message: 'Poll updated', color: 'green' })
+      navigate(pollPath(editing))
+      return
+    }
+
     // One transaction either way, so a failure leaves no half-built poll.
     const { data, error: rpcError } = multiQuestion
       ? await supabase.rpc('create_poll_group', {
           p_title: title.trim(),
           // Required (no DEFAULT in SQL); '' and null end up the same.
           p_description: description.trim(),
-          // Each option's number goes as what its kind calls it: `cost` or `places`.
-          p_questions: cleaned.map(({ options, ...question }) => {
-            const numbered = optionNumberOf(question.kind)
-            return {
-              ...question,
-              options: options.map(({ number, ...o }) =>
-                numbered ? { ...o, [numbered]: number } : o,
-              ),
-            }
-          }),
+          p_questions: groupQuestions,
           p_emails: isOpen ? [] : allEmails,
           p_mode: mode,
           p_show_voters: votersShown,
@@ -1257,6 +1334,26 @@ export function CreatePoll() {
 
   if (prefilling) return <FormSkeleton />
 
+  if (editRefused) {
+    return (
+      <Stack maw={720} mx="auto" gap="md">
+        <Title order={1} size="h2" ta="center">
+          Edit poll
+        </Title>
+        <Alert color="yellow">
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">{editRefused}</Text>
+            {editing && (
+              <Anchor component={Link} to={pollPath(editing)} size="sm">
+                Back to the poll
+              </Anchor>
+            )}
+          </Stack>
+        </Alert>
+      </Stack>
+    )
+  }
+
   if (datePick) {
     return (
       <DuplicateDates
@@ -1283,7 +1380,13 @@ export function CreatePoll() {
   return (
     <Stack maw={720} mx="auto" gap="md">
       <Title order={1} size="h2" ta="center">
-        {sequel ? 'Sequel poll' : duplicateOf ? 'Duplicate poll' : 'New poll'}
+        {editing
+          ? 'Edit poll'
+          : sequel
+            ? 'Sequel poll'
+            : duplicateOf
+              ? 'Duplicate poll'
+              : 'New poll'}
       </Title>
 
       <Stack gap={2}>
@@ -1548,10 +1651,22 @@ export function CreatePoll() {
           onClick={() => void handleSubmit()}
           loading={submitting && !namingOpen}
           leftSection={
-            duplicateOf ? <CopyIcon size={16} aria-hidden /> : <PlusIcon size={16} aria-hidden />
+            editing ? (
+              <CheckIcon size={16} aria-hidden />
+            ) : duplicateOf ? (
+              <CopyIcon size={16} aria-hidden />
+            ) : (
+              <PlusIcon size={16} aria-hidden />
+            )
           }
         >
-          {sequel ? 'Create sequel' : duplicateOf ? 'Create copy' : 'Create poll'}
+          {editing
+            ? 'Save changes'
+            : sequel
+              ? 'Create sequel'
+              : duplicateOf
+                ? 'Create copy'
+                : 'Create poll'}
         </Button>
       </Group>
 

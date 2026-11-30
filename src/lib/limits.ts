@@ -2,7 +2,7 @@
  * How long the things people type are allowed to be, in one place.
  *
  * Every one of them is also enforced in the database — `insert_option` for
- * the three about an option, `insert_poll_row` for the title and description,
+ * the three about an option, `validate_poll_row` for the title and description,
  * `create_poll_group` for the question count — and this file exists so the
  * form can say *which box* is wrong instead of relaying a refusal. Change a
  * number here and change it there in the same breath; the two disagreeing is
@@ -34,7 +34,7 @@ export const OPTION_NAME_MAX = 150
  */
 export const OPTION_DESCRIPTION_MAX = 900
 /**
- * Matches `insert_option` and `insert_poll_row`. Raised from 50 by
+ * Matches `insert_option` and `insert_poll_options`. Raised from 50 by
  * `0055_schedule_polls.sql`, and the reason it moved is a change of question.
  *
  * 50 was a ceiling on how long a list a person will read to the end before

@@ -231,25 +231,11 @@ export interface AccountRead {
   /** Whether the reader removed the poll from their list. See lib/removedPolls.ts. */
   removed: boolean
   /**
-   * What the creator's settings form needs; null for anybody else. See
-   * `poll_settings_info`. Optional until migration 0125 has landed.
+   * Whether the creator may still edit the poll: nobody has answered and it
+   * is not closed (`poll_editable`). Null for anybody else. Optional until
+   * migration 0125 has landed.
    */
-  settings?: PollSettingsInfo | null
-}
-
-/**
- * Whether a poll's settings may still change -- nobody has answered and it
- * is not closed -- and which combinations its questions rule out, as the
- * create form rules them out.
- */
-export interface PollSettingsInfo {
-  editable: boolean
-  /** An assignment or group formation, which must show who voted. */
-  names_voters: boolean
-  /** A sequential question: voters and ballots shown together, or neither. */
-  sequential: boolean
-  /** Weighted voters: both shown. */
-  weighted: boolean
+  editable?: boolean | null
 }
 
 /** An open poll to anyone holding the link. */

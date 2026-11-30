@@ -62,7 +62,6 @@ import type {
   Poll,
   PollOption,
   PollResults,
-  PollSettingsInfo,
   PollStatus,
 } from '../lib/types'
 
@@ -109,8 +108,8 @@ export function PollDetail({
   const [ballots, setBallots] = useState<BallotSheet | null>(null)
   const [invitees, setInvitees] = useState<Invitee[] | null>(null)
   const [yourScores, setYourScores] = useState<Record<string, number> | null>(null)
-  // The creator's settings form; only the whole-page read carries it.
-  const [settings, setSettings] = useState<PollSettingsInfo | null>(null)
+  // Whether the creator may still edit the poll; only the whole-page read carries it.
+  const [pollEditable, setPollEditable] = useState(false)
   // Only the whole-page read carries this, so it is kept across narrow reads.
   const removedHere = useRemovedHere(poll ? (poll.group_id ?? poll.id) : undefined)
   const { heard: heardRemoved } = removedHere
@@ -187,7 +186,7 @@ export function PollDetail({
       setBallots(page.ballots)
       setInvitees(page.invitees)
       setYourScores(page.your_scores)
-      setSettings(page.settings ?? null)
+      setPollEditable(page.editable ?? false)
       heardRemoved(page.removed)
       retention.current = page.status.expires_at
 
@@ -733,9 +732,7 @@ export function PollDetail({
         <CreatorControls
           poll={poll}
           status={status}
-          settings={settings}
-          invitees={invitees?.map((invitee) => invitee.email ?? '').filter(Boolean)}
-          named={named}
+          pollEditable={pollEditable}
           optionCount={optionList.length}
           questions={questions}
           editingOptions={editingOptions && editable}

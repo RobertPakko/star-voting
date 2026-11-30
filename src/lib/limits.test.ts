@@ -77,7 +77,8 @@ function migrations(): string {
 function definitionOf(name: string): string {
   const all = migrations()
   const pattern = new RegExp(
-    `create or replace function\\s+"public"\\."${name}"[\\s\\S]*?\\n\\$\\$;`,
+    // Quoted as a schema dump writes it, or bare as a migration does.
+    `create or replace function\\s+"?public"?\\."?${name}"?\\([\\s\\S]*?\\n\\$\\$;`,
     'gi',
   )
   const found = all.match(pattern)
@@ -99,14 +100,15 @@ function guard(fn: string, what: string): number {
 
 describe('the form and the database agree about', () => {
   test('how long a title may be', () => {
-    expect(guard('insert_poll_row', 'length\\(p_title\\) >')).toBe(TITLE_MAX)
+    expect(guard('validate_poll_row', 'length\\(p_title\\) >')).toBe(TITLE_MAX)
     // A question's own title, bounded where the loop can still name which
-    // question is wrong. Same ceiling, different function.
+    // question is wrong. Same ceiling, different functions.
     expect(guard('create_poll_group', 'length\\(v_question_title\\) >')).toBe(TITLE_MAX)
+    expect(guard('update_poll', 'length\\(v_question_title\\) >')).toBe(TITLE_MAX)
   })
 
   test('how long a description may be', () => {
-    expect(guard('insert_poll_row', 'length\\(p_description\\) >')).toBe(POLL_DESCRIPTION_MAX)
+    expect(guard('validate_poll_row', 'length\\(p_description\\) >')).toBe(POLL_DESCRIPTION_MAX)
   })
 
   test("how long an option's name and description may be", () => {
@@ -116,14 +118,15 @@ describe('the form and the database agree about', () => {
 
   test('how many options a ballot may hold', () => {
     // Both doors, because a cap enforced on one of two is a cap on nothing:
-    // insert_option is the suggestion and creator paths, insert_poll_row is
-    // creation. This is the pair that drifted.
+    // insert_option is the suggestion and creator paths, insert_poll_options
+    // is creation and editing. This is the pair that drifted.
     expect(guard('insert_option', 'v_count >=')).toBe(MAX_OPTIONS)
-    expect(guard('insert_poll_row', 'jsonb_array_length\\(v_opts\\) >')).toBe(MAX_OPTIONS)
+    expect(guard('insert_poll_options', 'jsonb_array_length\\(v_opts\\) >')).toBe(MAX_OPTIONS)
   })
 
   test('how many questions a poll may ask', () => {
     expect(guard('create_poll_group', 'v_count >')).toBe(MAX_QUESTIONS)
+    expect(guard('update_poll', 'v_count >')).toBe(MAX_QUESTIONS)
   })
 
   test('how many people a poll may invite', () => {

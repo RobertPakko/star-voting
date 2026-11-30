@@ -1029,7 +1029,7 @@ not been made.
 ### The option ceiling, and what the tally costs
 
 The ceiling is 500 options per poll (`MAX_OPTIONS` in
-[`limits.ts`](src/lib/limits.ts), `insert_option` and `insert_poll_row`). The
+[`limits.ts`](src/lib/limits.ts), `insert_option` and `insert_poll_options`). The
 `UNIQUE (ballot_id, candidate_id)` constraint on `scores` already provides the
 index the tie-break lookups use; do not add a duplicate. The tally is linear
 in options and ballots: a tie of three or more is settled on five-star votes,
@@ -1145,12 +1145,11 @@ and visibility is `is_poll_creator` / `is_invited_to_poll`, the same functions
 `polls_select` uses. One copy of every rule.
 
 **It does not replace the narrow reads.** The live tick is still `poll_status`
-alone on an invite poll (plus `open_poll_view` on an open one), because title
-and questions are frozen at creation, and the terms are frozen from the first
-answer (see [Poll settings are frozen once anybody
-answers](#poll-settings-are-frozen-once-anybody-answers)). A reader holding the
-page across a settings change sees the old terms until they reload; only the
-creator's own page re-reads on saving.
+alone on an invite poll (plus `open_poll_view` on an open one), because title,
+terms and questions are frozen from the first answer (see [A poll is frozen
+once anybody answers](#a-poll-is-frozen-once-anybody-answers)).
+A reader holding the page across an edit sees the old poll until they
+reload.
 
 **What the page draws rides along**: `results`, `ballots`, `invitees`,
 `your_scores` (on an invite poll with private ballots) and `removed`, each
@@ -2255,55 +2254,60 @@ suite can see.
 These are decisions, not accidents. Changing one changes a promise the app
 makes to the people voting.
 
-### Poll settings are frozen once anybody answers
+### A poll is frozen once anybody answers
 
 Each poll has five settings — who can vote, whether its results are shown
 while it takes votes, whether respondents are shown, whether ballots are
-published, and where the options come from. Each is a promise to the people
-answering, so **they can change until the first ballot or confirmation, in
-any question of the poll, and are frozen from then on**. A closed poll is
-frozen too. `authenticated` has no `UPDATE` grant on `polls`; everything that
-moves moves through a `SECURITY DEFINER` function with its own rules
-(`update_poll_settings`, `close_poll`, `reopen_poll`, `finalize_options`,
-`creator_edit_options`, …).
+published, and where the options come from — besides its title, description
+and questions. All of it is a promise to the people answering, so **it can
+change until the first ballot or confirmation, in any question of the poll,
+and is frozen from then on**. A closed poll is frozen too. After that only the
+option list moves (see [The creator can correct the options until the poll
+closes](#the-creator-can-correct-the-options-until-the-poll-closes)).
+`authenticated` has no `UPDATE` grant on `polls`; everything that moves moves
+through a `SECURITY DEFINER` function with its own rules (`update_poll`,
+`close_poll`, `reopen_poll`, `finalize_options`, `creator_edit_options`, …).
 
-**Edit configuration** in `CreatorControls`
-([`EditConfiguration`](src/components/EditConfiguration.tsx)) takes the place
-of **Duplicate** while the settings can change, since a copy of a poll nobody
-has answered buys nothing; from the first answer Duplicate is back. (Both
-show in a poll's last month, when `RetentionNote` asks for a duplicate.)
-`poll_page` carries `settings` to the creator (`poll_settings_info`): whether
-they can change, and which combinations the questions rule out.
-`71_settings_until_answered` covers the function.
+**Edit poll** in `CreatorControls` opens the create form on the poll
+(`#/new?edit=<id>`), filled in as a duplicate is, and saving rewrites the poll
+in place (`update_poll`). It takes the place of **Duplicate** while the poll
+can change, since a copy of a poll nobody has answered buys nothing; from the
+first answer Duplicate is back. (Both show in a poll's last month, when
+`RetentionNote` asks for a duplicate.) Everything the form sets can change:
+the title and description, the invite list, the settings, and the questions
+with their choices, variants and options. `poll_page` tells the creator
+whether the poll can still be edited (`editable`, from `poll_editable`), and
+the form asks the same before filling itself in.
+`71_edit_until_answered` covers the function.
 
-- **The create form's rules, again.** `update_poll_settings` refuses what
-  creation refuses: an assignment or group formation hiding its voters, a
-  sequence or live results showing only one of voters and ballots, weighted
-  voters without both, an anonymous account inviting, a poll leaving
-  collecting with a question under two options. The modal ties and holds the
-  switches as the create form does, in the same words
-  ([`settingsRules.ts`](src/lib/settingsRules.ts)).
-- **The whole group at once**, under `lock_poll`, as every setting is the
-  same on every question.
-- **A sequence or a weighting keeps who can vote**: its voters are addresses
-  on an invite poll and typed names on an open one, and nothing turns one
-  into the other.
-- **Becoming open removes the invite list.** An open poll has none
-  (`guard_invitee_changes`). The people already invited still hold the link,
-  which still opens the poll. **Becoming invite starts with nobody invited**;
-  the creator adds people from the roster, and each is sent an invitation as
-  usual.
-- **Hiding voters drops their names**, since only a poll showing its voters
-  names them; **showing them asks *Assign names to voters?*** as *Create
-  poll* does, on an invite poll with nobody named.
-- **Stopping collecting opens the poll for voting** on the options already
-  listed, and tells voters as *Open poll* does (`notify_poll_opened`).
-  Starting collecting again puts the poll back to collecting.
-- **No guard against the race.** A ballot cast at the moment the settings
-  change is cast under whichever settings the lock gives it, without the
-  voter being shown the change. The window is the creator editing as the
-  very first answer arrives, and it was judged not worth a check on every
-  submit.
+- **Questions are slots by position.** The first question's row is never
+  removed or moved: its id is the poll's link, the row the list shows, and
+  where the lock, the announcements, the reminder and archiving are filed.
+  An edit rewrites each kept row's content in place (its options are
+  replaced), adds rows at the end, and deletes rows past the last, whose
+  readers are told the question has gone. So removing question 2 of 3 moves
+  question 3 into question 2's row; a link to the old question 3 is dead.
+  One question left is a poll again, not a group of one.
+- **Creation's rules, again.** `update_poll` applies every check
+  `create_poll` and `create_poll_group` apply, through the same helpers
+  (`validate_poll_row`, `insert_poll_options`, `insert_carried_weights`,
+  `apply_invitee_names`), and is refused whole if any fails.
+- **Only people newly on the invite list are emailed**, by the first
+  question's insert, as at creation; a question added gets the list without
+  a second email. **Becoming open removes the list**: the people on it still
+  hold the link. **Names are given again whole** each edit, since the form
+  asks *Assign names to voters?* each time, as on *Create poll*.
+- **A question added takes the poll's dates and stage**: its `created_at`
+  is the first question's, so the poll has one retention date, and on a
+  poll already open for voting it is open too, held to two options.
+- **Stopping collecting opens the poll for voting** on the options listed
+  and tells voters as *Open poll* does (`notify_poll_opened`).
+- **A time poll's dates stay where they are**: an edit does not carry them
+  forward or ask for a first day, as a duplicate does.
+- **No guard against the race.** A ballot cast at the moment of an edit is
+  cast under whichever version the lock gives it, without the voter being
+  shown the change. The window is the creator editing as the very first
+  answer arrives, and it was judged not worth a check on every submit.
 
 **A blank create form starts from the last poll's settings** — who can vote,
 the *Configuration* switches — kept per browser in
@@ -2914,7 +2918,7 @@ poll.
 
 *Show in-progress results*, the first *Configuration* switch, makes a poll
 **live** (`polls.live_results`, one of the [poll
-settings](#poll-settings-are-frozen-once-anybody-answers)): each question's tally,
+settings](#a-poll-is-frozen-once-anybody-answers)): each question's tally,
 and its sheet where ballots are published, can be read from its first ballot
 on, through either door, and both pages draw it under the question
 ([`LiveResults`](src/components/LiveResults.tsx)), re-read on every live
@@ -3115,7 +3119,7 @@ they appear **on the first submit and clear as each field is fixed**.
 `src/lib/limits.ts` holds every length, and the option name, description and
 count limits are the database's own (`insert_option`). The create form also
 refuses two options differing only in case, marking the later one. Title and
-poll description lengths are `insert_poll_row`'s, and the invite list's
+poll description lengths are `validate_poll_row`'s, and the invite list's
 ceiling `guard_invitee_changes`'s.
 
 None of this is relied on: **the database decides**, and anything it refuses
@@ -3142,9 +3146,9 @@ The creator's **Manage poll** block holds everything done to the *poll*:
 - **Send reminder** — on an invite poll taking votes; once per poll, then
   disabled as *Reminder sent*. See [Reminding the voters a poll is waiting
   on](#reminding-the-voters-a-poll-is-waiting-on).
-- **Edit configuration** — the poll's settings, until anybody answers; see
-  [Poll settings are frozen once anybody
-  answers](#poll-settings-are-frozen-once-anybody-answers).
+- **Edit poll** — the whole poll, in the create form, until anybody
+  answers; see [A poll is frozen once anybody
+  answers](#a-poll-is-frozen-once-anybody-answers).
 - **Duplicate** — once anybody has answered; opens the create form
   prefilled (options, invitees, settings). Nothing is created until submit.
 - **Delete poll** — removes the poll and every vote, permanently.
@@ -3176,7 +3180,8 @@ A multi-question poll is **several ordinary polls that know they belong
 together**: `group_id` names the set, `question_position` the place in it,
 `question_title` what that question asks. Title, description, mode and
 settings are the same on every row. The three columns move together or not at
-all (`polls_question_ck`) and are frozen at creation.
+all (`polls_question_ck`), and change only while nobody has answered (see
+[A poll is frozen once anybody answers](#a-poll-is-frozen-once-anybody-answers)).
 
 **Nothing about the election changed**: `poll_tally`, `poll_round` and
 `poll_ranking` take a poll id, and a question is a poll. That is why this is
@@ -3851,7 +3856,7 @@ counts the same example, and a second worked by hand over two rounds.
   catches the refusal and carries no `kind_result`, so the page falls back
   to STAR's winner and the menu's modal says why.
 - **It names who gets what**, so it needs a poll that shows who voted: an
-  assignment question cannot be made without (`insert_poll_row` refuses
+  assignment question cannot be made without (`validate_poll_row` refuses
   it, and the create form holds the switch on, saying why), and the count
   refuses a poll that hides them. `poll_tally` carries `voters_shown` so
   `offers` can leave it off the menu. Names are what the roster shows: the
@@ -4007,7 +4012,7 @@ the search against trying every split.
   seconds locally at the edge), and `poll_tally` then carries no
   `kind_result`.
 - **It names voters**, so it needs a poll that shows them, at creation
-  (`insert_poll_row`, and the form's switch held on) and when counted.
+  (`validate_poll_row`, and the form's switch held on) and when counted.
   Invitees who did not vote are listed apart (`not_grouped`).
 - **The number and direction are the reader's on any such poll**, held by
   `useGroupsInputs` and never stored, private ballots included: groups say
@@ -4057,7 +4062,7 @@ The modal states two consequences:
 #### A question asks for the result it opens on
 
 A question's `kind` is what it asks for, picked on the create form as
-*Choice* and frozen at creation: `option` (*Best option*, the default),
+*Choice* and frozen from the first answer: `option` (*Best option*, the default),
 `consensus` (*Consensus option*), `consensus_winners` (*Consensus
 winners*), `ranking` (*Multiple winners*), `multiple` (*Proportional winners*),
 `fractional` (*Fractional winners*), `budget`, `ranking_budget` and

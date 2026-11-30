@@ -933,17 +933,21 @@ export type Database = {
         Returns: number
       }
       unconfirm_options: { Args: { p_poll_id: string }; Returns: undefined }
-      update_poll_settings: {
+      update_poll: {
         Args: {
+          p_description: string
+          p_emails: string[]
           p_invitee_names?: Json
           p_live_results: boolean
           p_mode: string
           p_poll_id: string
+          p_questions: Json
           p_show_ballots: boolean
           p_show_voters: boolean
           p_solicit_options: boolean
+          p_title: string
         }
-        Returns: undefined
+        Returns: string
       }
       validate_schedule: { Args: { p_schedule: Json }; Returns: undefined }
       weighted_star_round: {

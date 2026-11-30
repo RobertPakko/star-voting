@@ -478,15 +478,7 @@ export const pollReadSchema = z.discriminatedUnion('kind', [
     invitees: z.array(invitee).nullable(),
     your_scores: z.record(z.string(), z.number()).nullable(),
     removed: z.boolean(),
-    settings: z
-      .object({
-        editable: z.boolean(),
-        names_voters: z.boolean(),
-        sequential: z.boolean(),
-        weighted: z.boolean(),
-      })
-      .nullable()
-      .optional(),
+    editable: z.boolean().nullable().optional(),
   }),
   z.object({
     kind: z.literal('open'),
