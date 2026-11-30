@@ -2874,8 +2874,8 @@ on, through either door, and both pages draw it under the question
 ([`LiveResults`](src/components/LiveResults.tsx)), re-read on every live
 signal.
 
-- **The bar says *Current winner***, in blue rather than the settled green
-  (or the tie's orange), and replays its arrival pulse when the name changes
+- **The bar says *Current winner***, in the *In progress* badge's colour
+  (`badgeColor.outstanding`) rather than the settled green, and replays its arrival pulse when the name changes
   under a vote. It offers *More results* but not *Add to calendar* or the
   coin, which belong to a settled answer.
 
