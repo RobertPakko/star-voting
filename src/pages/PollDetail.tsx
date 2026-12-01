@@ -448,7 +448,7 @@ export function PollDetail({
   const tallied = status.results_available
   // An invite poll's tally so far, where it was made live; an open poll's is
   // drawn by OpenPollPanel. Each tick's status re-reads it.
-  const live =
+  const tallying =
     !isOpen &&
     showsLiveResults({
       live: poll.live_results,
@@ -456,6 +456,10 @@ export function PollDetail({
       finished,
       votedCount: status.voted_count,
     })
+  // Not while the reader's ballot is on screen, new or being changed: a tally
+  // moving under it pulls their eye off their own scores. A creator not on the
+  // list has no ballot, and watches it throughout.
+  const live = tallying && !((status.invited && !status.voted) || revising)
 
   // A first ballot carries the reader on to the next question they owe. See
   // lib/nextQuestion.ts.
@@ -605,7 +609,7 @@ export function PollDetail({
                 <VoteForm
                   poll={poll}
                   options={options}
-                  inProgressShown={live}
+                  inProgressShown={tallying}
                   voterName={invitedByName ? voterName : undefined}
                   yourName={yourName}
                   initial={revising}
@@ -620,7 +624,7 @@ export function PollDetail({
                 <Waiting
                   status={status}
                   pollId={poll.id}
-                  inProgressShown={live}
+                  inProgressShown={tallying}
                   removed={removedHere.removed}
                   onRestored={removedHere.onRestored}
                   onRevise={setRevising}
@@ -640,7 +644,7 @@ export function PollDetail({
                 key={refreshKey}
                 poll={poll}
                 options={options}
-                inProgressShown={live}
+                inProgressShown={tallying}
                 voterName={invitedByName ? voterName : undefined}
                 yourName={yourName}
                 onVoted={advance ?? reloadPage}

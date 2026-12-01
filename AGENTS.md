@@ -2961,6 +2961,12 @@ signal.
   under a vote. It offers *More results* but not *Add to calendar* or the
   coin, which belong to a settled answer.
 
+- **Not while the reader's ballot is open.** A reader still to vote, or
+  changing their vote (*Edit vote*), sees no tally or sheet until the ballot
+  goes in or is cancelled: a tally moving under a ballot pulls the voter off
+  their own scores. This is the page's choice, not a gate; the database would
+  answer either read. A creator not on their own invite list has no ballot
+  and sees the tally throughout.
 - **Readable is not final.** `poll_results_readable` is the reads' gate
   (`assert_results_readable`, `assert_open_results_readable`, both sheet
   functions, and what `poll_page` carries); everything that waits for the
