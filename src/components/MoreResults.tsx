@@ -9,6 +9,7 @@ import {
   ListNumbersIcon,
   ArrowsSplitIcon,
   RepeatIcon,
+  ScalesIcon,
   TrophyIcon,
   UsersFourIcon,
   UsersThreeIcon,
@@ -22,7 +23,7 @@ import { FractionalWinners } from './FractionalWinners'
 import { Consensus } from './Consensus'
 import { ConsensusWinners } from './ConsensusWinners'
 import { BudgetVariant } from './BudgetVariant'
-import { SequentialVariant } from './SequentialVariant'
+import { SequentialVariant, WeightedVariant } from './WeighingVariants'
 import { OptionAssignment } from './OptionAssignment'
 import { GroupFormation } from './GroupFormation'
 import { isSampleId } from '../lib/samplePoll'
@@ -35,15 +36,15 @@ type Tool = ResultTool
  * and one control. Each item opens its own modal; which are offered is
  * decided by `offers` in lib/choices.ts. The result the page already draws
  * (the question's kind, `shown`) is not offered again. `/choices` is the
- * page that explains them all, and `/variants` the two variants at the
+ * page that explains them all, and `/variants` the three variants at the
  * foot: counts the reader sets up, with weights or with costs. The order is
  * the order those two pages list them in.
  *
  * **A group's *Make choice* is this menu too**, over the group's own tally
  * and a source naming the group, so every modal counts that group's ballots
  * alone (`countFor`). There it offers neither group formation (a group is
- * not grouped again) nor the *Sequential variant*, which weighs the rows of
- * a ballot sheet no group has.
+ * not grouped again) nor the *Sequential* or *Weighted variant*, which weigh
+ * the rows of a ballot sheet no group has.
  */
 export function MoreResults({
   source,
@@ -69,9 +70,15 @@ export function MoreResults({
   const offered = (tool: Tool) =>
     tool !== shown &&
     offers(tool, results) &&
-    !(inGroup && (tool === 'groups' || tool === 'sequential_variant')) &&
     !(
-      (tool === 'budget_variant' || tool === 'sequential_variant' || tool === 'assignment') &&
+      inGroup &&
+      (tool === 'groups' || tool === 'sequential_variant' || tool === 'weighted_variant')
+    ) &&
+    !(
+      (tool === 'budget_variant' ||
+        tool === 'sequential_variant' ||
+        tool === 'weighted_variant' ||
+        tool === 'assignment') &&
       isSampleId(source.pollId)
     )
   const [open, setOpen] = useState<Tool | null>(null)
@@ -122,6 +129,11 @@ export function MoreResults({
       tool: 'sequential_variant' as const,
       label: toolLabel('sequential_variant', results.calendar),
       icon: RepeatIcon,
+    },
+    offered('weighted_variant') && {
+      tool: 'weighted_variant' as const,
+      label: toolLabel('weighted_variant', results.calendar),
+      icon: ScalesIcon,
     },
     offered('budget_variant') && {
       tool: 'budget_variant' as const,
@@ -213,6 +225,14 @@ export function MoreResults({
           source={source}
           results={results}
           opened={open === 'sequential_variant'}
+          onClose={close}
+        />
+      )}
+      {offered('weighted_variant') && (
+        <WeightedVariant
+          source={source}
+          results={results}
+          opened={open === 'weighted_variant'}
           onClose={close}
         />
       )}

@@ -48,19 +48,11 @@ export type Reveal =
   | { kind: 'open'; inProgressShown: boolean; isCreator: boolean }
   | { kind: 'invite'; inProgressShown: boolean }
 
-function revealSentence(reveal: Reveal) {
-  const revealText = reveal.inProgressShown
-    ? 'The poll is locked once '
-    : 'Results are revealed once '
-
-  if (reveal.kind === 'invite') {
-    return revealText + 'everyone invited has voted.'
-  } else if (reveal.isCreator) {
-    return revealText + 'you close the poll.'
-  }
-  return reveal.inProgressShown
-    ? revealText + 'the poll is closed by its creator.'
-    : revealText + 'the poll is closed.'
+/** The event that ends the poll, worded for this reader. */
+function revealEvent(reveal: Reveal) {
+  if (reveal.kind === 'invite') return 'everyone invited has voted'
+  if (reveal.isCreator) return 'you close the poll'
+  return 'the poll is closed'
 }
 
 /**
@@ -87,10 +79,18 @@ export function RevealNote({
   /** Share the row with a control rather than sitting beside it. */
   grow?: boolean
 }) {
+  const event = revealEvent(reveal)
+  // A live poll's results are already on screen, so its one fact left is how
+  // long the vote stays open; said in one sentence where it can be changed.
+  const text = !reveal.inProgressShown
+    ? `Results are revealed once ${event}.`
+    : canRevise
+      ? `You can edit your vote until ${event}.`
+      : `The poll is locked once ${event}.`
   return (
     <Text size="sm" c="dimmed" style={grow ? { flex: 1, minWidth: 220 } : undefined}>
-      {revealSentence(reveal)}
-      {canRevise && (
+      {text}
+      {canRevise && !reveal.inProgressShown && (
         <>
           <br />
           You can change your vote until then.
