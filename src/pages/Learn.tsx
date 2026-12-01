@@ -943,12 +943,18 @@ export function PollVariants() {
             ).join(' and the ')}
             :
           </Text>
-          <EmojiTable caption="Each friend's weight" rows={weightRows(FAMILY)} rowLabel="Voter" />
+          <EmojiTable
+            caption="Each friend's weight"
+            rows={weightRows(FAMILY)}
+            rowLabel="Voter"
+            aligned
+          />
           <Then>Ballots are adjusted by weight</Then>
           <EmojiTable
             caption="Everyone's stars at their ballot's weight, totalled; the two highest become finalists"
             rows={weightedScoreRows(DINNER, FAMILY)}
             totalLabel="Score"
+            aligned
           />
           <Then>
             {labelOf(family.finalists[0])} and {family.finalists[1]} go to a runoff
@@ -957,6 +963,7 @@ export function PollVariants() {
             caption="The runoff, each friend's vote counted as their weight"
             rows={weightedRunoffRows(DINNER, FAMILY)}
             totalLabel="Votes"
+            aligned
           />
           <Text>
             {family.level ? (
@@ -2828,6 +2835,7 @@ function EmojiTable({
   totalLabel,
   unadjusted,
   reduced = [],
+  aligned = false,
 }: {
   caption: string
   /** Rows with no cells draw no voter columns: a table of totals alone. */
@@ -2844,11 +2852,17 @@ function EmojiTable({
   unadjusted?: string
   /** Voters whose ballots count for less, their faces faded. */
   reduced?: readonly number[]
+  /**
+   * Drawn in a run of tables over the same voters: the last column is one
+   * fixed width, and a table with no totals keeps an empty one, so the voter
+   * columns of every table in the run line up under one another.
+   */
+  aligned?: boolean
 }) {
   const voters = rows[0].cells.map((_, voter) => voter)
   return (
     <div className={classes.scroll}>
-      <table className={classes.table}>
+      <table className={`${classes.table} ${aligned ? classes.aligned : ''}`}>
         <VisuallyHidden component="caption">{caption}</VisuallyHidden>
         <thead>
           <tr>
@@ -2881,6 +2895,7 @@ function EmojiTable({
                 {totalLabel}
               </th>
             )}
+            {aligned && !totalLabel && <td aria-hidden className={classes.total} />}
           </tr>
         </thead>
         <tbody>
@@ -2964,6 +2979,7 @@ function EmojiTable({
                   )}
                 </td>
               )}
+              {aligned && !totalLabel && <td aria-hidden className={classes.total} />}
             </tr>
           ))}
         </tbody>

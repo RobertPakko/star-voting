@@ -35,6 +35,18 @@
   padding-inline-start: var(--mantine-spacing-xs);
 }
 
+/* A run of tables over the same voters (EmojiTable's `aligned`): one width for
+ * the last column, and one for every glyph (a blank square is wider than a
+ * keycap), so the voter columns line up from table to table. */
+.aligned .total {
+  width: 4.5em;
+}
+
+.aligned .emoji {
+  display: inline-block;
+  width: 1.4em;
+}
+
 .emoji {
   font-size: 1.125rem;
   line-height: 1.4;
