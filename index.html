@@ -73,14 +73,15 @@
       } catch (e) {}
     </script>
     <script>
-      // No pinch-zoom in the installed app, where it is almost always a slip
-      // and nothing like it exists in a native app; a browser tab keeps it.
-      // Android honours the viewport tag (and its "force enable zoom"
-      // accessibility setting still overrides it). iOS ignores
-      // user-scalable=no everywhere, so its pinch is refused through
-      // gesturestart, which only WebKit fires. Both ask at the time rather
-      // than once, since Chromium's "Open in app" moves a live tab into an
-      // app window. See "Installing it to a home screen" in AGENTS.md.
+      // The installed app behaves like an app: no pinch-zoom (almost always a
+      // slip) and no pull-to-refresh (live updates keep every page current).
+      // A browser tab keeps both. This marks the root `data-installed`, and
+      // index.css turns both off from that mark (touch-action and
+      // overscroll-behavior, which every engine honours); the viewport tag
+      // and WebKit's gesture events are belt and braces for older engines.
+      // Asked at the time rather than once, since Chromium's "Open in app"
+      // moves a live tab into an app window. See "Installing it to a home
+      // screen" in AGENTS.md.
       try {
         var standaloneQuery = window.matchMedia('(display-mode: standalone)')
         var installed = function () {
@@ -89,6 +90,7 @@
         var viewport = document.querySelector('meta[name="viewport"]')
         var browserViewport = viewport.getAttribute('content')
         var fitViewport = function () {
+          document.documentElement.toggleAttribute('data-installed', installed())
           viewport.setAttribute(
             'content',
             installed()
@@ -98,10 +100,15 @@
         }
         fitViewport()
         standaloneQuery.addEventListener('change', fitViewport)
+        var refuse = function (event) {
+          if (installed()) event.preventDefault()
+        }
+        document.addEventListener('gesturestart', refuse, { passive: false })
         document.addEventListener(
-          'gesturestart',
+          'touchmove',
           function (event) {
-            if (installed()) event.preventDefault()
+            // `scale` is WebKit's: anything but 1 is a pinch under way.
+            if (event.scale !== undefined && event.scale !== 1) refuse(event)
           },
           { passive: false },
         )

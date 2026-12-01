@@ -18,6 +18,18 @@ html {
   scrollbar-gutter: stable;
 }
 
+/* The installed app is an app: no pinch-zoom, no pull-to-refresh. The inline
+ * script in index.html sets `data-installed` only in an installed window; a
+ * browser tab keeps both. touch-action is intersected down the tree, so a
+ * calendar cell's `pan-x pinch-zoom` becomes `pan-x` here, as it should. */
+:root[data-installed] {
+  touch-action: pan-x pan-y;
+}
+:root[data-installed],
+:root[data-installed] body {
+  overscroll-behavior-y: none;
+}
+
 /* A modal locks the page's scroll (react-remove-scroll, under Mantine) and
  * makes up for the scrollbar it hides with a right margin of the same width.
  * The gutter above already keeps that space, so the margin doubled it and
