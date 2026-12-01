@@ -8,8 +8,8 @@
  * auto margins nothing to take on a shared line and centres them on a line of
  * their own.
  *
- * At Mantine's `sm` breakpoint and up there is room for both, and the stars
- * stay to the right of the text however long it is.
+ * Wider than 35em (560px) there is room for both, and the stars stay to the
+ * right of the text however long it is.
  */
 .row {
   display: flex;
@@ -27,7 +27,7 @@
   margin-inline: auto;
 }
 
-@media (min-width: 28em) {
+@media (width > 35em) {
   .row {
     flex-wrap: nowrap;
   }

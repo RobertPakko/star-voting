@@ -44,7 +44,7 @@ const SLICE_COLORS = [
 
 const cssColor = (color: string) => `var(--mantine-color-${color.replace('.', '-')})`
 
-const PIE_SIZE = 200
+export const PIE_SIZE = 200
 
 /**
  * A share for every option rather than a place, opened from the result's
@@ -226,7 +226,7 @@ export function FractionalWinnersBody({
 }
 
 /** The pie, and the list that says what it shows. */
-function Shares({
+export function Shares({
   shares,
   removable,
   onRemove,

@@ -25,7 +25,7 @@ hash-based routing, deployed to GitHub Pages by
 src/pages/       route components (Home, SignIn, PollList, CreatePoll, PollPage — which picks PollDetail or PublicPoll — Learn, Settings, InstallGuide, Intro, Donate, Contact)
 src/components/  poll UI pieces: the ballots (BallotFrame, BallotCard, TimeBallotCard), the calendar
                  the painting screens share (PaintCalendar, ScheduleFields, PaintTimes, HoursFields),
-                 results and ballots (Results, Ballots, YourBallot, ScheduleBallots, MoreResults — FullRanking, MultipleWinners, FractionalWinners, Consensus, ConsensusWinners, OptionAssignment, GroupFormation, BudgetVariant, SequentialVariant — ChosenResult, ChoiceCount, AllScores, CoinFlip),
+                 results and ballots (Results, Ballots, YourBallot, ScheduleBallots, MoreResults — FullRanking, MultipleWinners, FractionalWinners, Consensus, ConsensusWinners, OptionAssignment, GroupFormation, BudgetVariant, WeighingVariants — ChosenResult, ChoiceCount, AllScores, CoinFlip),
                  the collecting stage (CollectOptions, TimeList), the voters a sequential or
                  weighted question lists on the create form (CarriedVoters), the poll heading and its tags,
                  notifications (NotificationSwitches, PushSwitch, Banners), motion helpers (Reveal,
@@ -2965,6 +2965,12 @@ signal.
   under a vote. It offers *More results* but not *Add to calendar* or the
   coin, which belong to a settled answer.
 
+- **Not while the reader's ballot is open.** A reader still to vote, or
+  changing their vote (*Edit vote*), sees no tally or sheet until the ballot
+  goes in or is cancelled: a tally moving under a ballot pulls the voter off
+  their own scores. This is the page's choice, not a gate; the database would
+  answer either read. A creator not on their own invite list has no ballot
+  and sees the tally throughout.
 - **Readable is not final.** `poll_results_readable` is the reads' gate
   (`assert_results_readable`, `assert_open_results_readable`, both sheet
   functions, and what `poll_page` carries); everything that waits for the
@@ -3129,7 +3135,7 @@ editor in typed order, a calendar chronologically.
 
 ### Scoring an option
 
-The stars are Mantine's `Rating` (`BallotCard`), at size `md` with
+The stars are Mantine's `Rating` (`BallotCard`), at size `lg` with
 `allowClear`. **It needs `@mantine/core` 9.6.3 or later**: before that it set
 the score on `touchstart`, so a finger landing on a row to scroll scored it,
 and the click the browser synthesises after a tap could apply it a second
@@ -3650,9 +3656,10 @@ winners** and **Consensus winners** (*Consensus times*; three or more),
 **Fractional winners** and **Option assignment** (two or more; the
 assignment only where the poll shows who voted and, on a question that did
 not ask for one, publishes its ballots), **Group formation** (wherever
-the poll shows who voted), and then the two variants a
+the poll shows who voted), and then the three variants a
 finished question can be counted with after the fact, the **Sequential
-variant** and the **Budget variant** (see below), each opening a modal; then *Add to calendar* under a time poll's
+variant**, the **Weighted variant** and the **Budget variant** (see below),
+each opening a modal; then *Add to calendar* under a time poll's
 winner or *Flip a coin* under a *Tie*. One menu rather than a
 button each keeps the banner to the name and a control or two. **The modals
 are short**: no title, but the sentence that kind's card on `/choices` opens
@@ -3830,7 +3837,8 @@ sequential poll (see [Sequential polls](#sequential-polls)): the reader types,
 beside every ballot of the published sheet, the stars that voter gave earlier
 winners, picks the best option, multiple winners or proportional winners, and
 `get_poll_sequential` / `open_poll_sequential` (via `poll_sequential`) count
-it. [`SequentialVariant`](src/components/SequentialVariant.tsx) is the modal.
+it. `SequentialVariant` in
+[`WeighingVariants.tsx`](src/components/WeighingVariants.tsx) is the modal.
 
 - **Only where ballots are published with names on them** (`ballots_shown`
   and `voters_shown` on the tally; refused in the database too). Weighing
@@ -3850,6 +3858,28 @@ it. [`SequentialVariant`](src/components/SequentialVariant.tsx) is the modal.
 - **Nothing is stored**, and the typed N live only while the modal is
   mounted. Not on a time poll, a budget question or a sequential one (it is
   the count already), nor on the sample.
+
+**The weighted variant** is the same modal for a weighted poll (see
+[Weighted polls](#weighted-polls)): the reader types a weight beside every
+ballot of the published sheet (an empty box is 1), picks the best option,
+multiple winners, proportional winners or fractional winners, and
+`get_poll_weighted` / `open_poll_weighted` (via `poll_weighted`) count it.
+`WeightedVariant` shares `SequentialVariant`'s body, which differs only in
+`SETUP`. `72_weighted_variant` holds the rules below.
+
+- **On the same terms as the sequential variant**: a published sheet with
+  names on it, in the sheet's order, nothing stored, and not on a time poll,
+  a budget question, a sample or a group's menu.
+- **Not on a question whose ballots already carry weights**, a sequence's
+  or the creator's (`poll_is_weighted`): one variant per question.
+- **The weights reach the count through `ballot_weight`**, as the N do
+  through `ballot_given`: it reads `app.voter_weights`, which
+  `poll_weighted` sets and clears, and `poll_ballot_weights`,
+  `poll_is_weighted`, `poll_multiple_winners` and `poll_fractional_winners`
+  read a ballot's weight through it rather than off `ballots`. A new count
+  that reads weights must do the same. `ballot_weight` is granted to nobody.
+- **A weight is held to `validate_voter_weight`**, the rule a weighted
+  question's own weights follow.
 
 **Option assignment** is for handing voters options of their own — chores,
 topics, shifts, or which films each friend watches — where an option can go
@@ -4064,8 +4094,8 @@ the search against trying every split.
   through `counted_ballots` / `counted_scores`, which `poll_group_count`
   narrows with the transaction-local `app.counted_ballots` for its call, as
   `app.sequential_given` weighs ballots; a new count must read through them
-  too. A group's menu offers neither group formation nor the *Sequential
-  variant*, and its modals say which group they count (`CountingGroup`).
+  too. A group's menu offers neither group formation nor the *Sequential*
+  or *Weighted variant*, and its modals say which group they count (`CountingGroup`).
 - **It names no one winner** (`poll_names_one_winner`): the badge reads
   *Results ready*. Not with a sequence or a budget; on a calendar it groups
   people by availability.
@@ -4255,10 +4285,10 @@ can take (`variantAllowed` in [`lib/choices.ts`](src/lib/choices.ts)), and
 - **The form keeps every variant's fields** whatever is picked, as it keeps
   the calendar, and sends only the one that applies (`variantOf`); a choice
   that cannot take the picked variant leaves the question with none.
-- **Two can be tried after the fact** from *More results*: the *Budget
-  variant* and the *Sequential variant* (see [Results and the other
-  answers](#results-and-the-other-answers)). A calendar cannot, since it is
-  the ballot.
+- **Three can be tried after the fact** from *More results*: the
+  *Sequential variant*, the *Weighted variant* and the *Budget variant* (see
+  [Results and the other answers](#results-and-the-other-answers)). A
+  calendar cannot, since it is the ballot.
 
 ### Sequential polls
 
@@ -4382,8 +4412,8 @@ co-op. `/variants` explains it; `66_weighted_voters` holds the rules below.
 - **The creator alone reads the weights back** (`get_poll_voter_weights`),
   for *Duplicate*, which copies them, and for the invite list, which shows
   each beside its invitee; a sequel keeps a weighted question weighted.
-- **Not with the *Sequential* or *Budget variant*** after the fact: one
-  variant per question.
+- **Not with the *Sequential*, *Weighted* or *Budget variant*** after the
+  fact: one variant per question.
 
 ### Tie-breaks
 

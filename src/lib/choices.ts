@@ -209,7 +209,7 @@ export const VARIANTS: Record<Variant, { label: string; section: string; blurb: 
     label: 'Sequential poll',
     section: 'sequential-polls',
     blurb:
-      'weighs each ballot by what its voter got from earlier polls, so that over a run of polls everybody gets a turn.',
+      'reweights votes according to results from earlier polls, so that across multiple polls everyone gets a turn.',
   },
   weighted: {
     label: 'Weighted poll',
@@ -303,10 +303,11 @@ export const CHOICE_PAGE_ORDER: Choice[] = [
 /**
  * The results a tally can offer, each a modal where it is not the one the
  * page opens on. `option` is STAR's own answer: the winner, the runoff and
- * the scoring round. The two variants are counts the reader sets up: a budget
- * with costs they type, or weights for every ballot of a published sheet.
+ * the scoring round. The three variants are counts the reader sets up: a
+ * budget with costs they type, or, for every ballot of a published sheet, the
+ * stars its voter gave earlier winners or a weight.
  */
-export type ResultTool = Choice | 'budget_variant' | 'sequential_variant'
+export type ResultTool = Choice | 'budget_variant' | 'sequential_variant' | 'weighted_variant'
 
 /** A result tool's name on a poll whose options are, or are not, a calendar's. */
 export const toolLabel = (tool: ResultTool, calendar: boolean) =>
@@ -314,7 +315,9 @@ export const toolLabel = (tool: ResultTool, calendar: boolean) =>
     ? 'Budget variant'
     : tool === 'sequential_variant'
       ? 'Sequential variant'
-      : choiceLabel(tool, calendar)
+      : tool === 'weighted_variant'
+        ? 'Weighted variant'
+        : choiceLabel(tool, calendar)
 
 /** Every number a ranking or several winners (of either kind) may take, smallest first. */
 export const CHOICE_NUMBERS = Array.from({ length: SCORING_ROWS_MAX - 1 }, (_, i) => i + 2)
@@ -395,13 +398,14 @@ export function groupsFor(results: PollResults): { groups: number; similar: bool
  */
 export function offers(tool: ResultTool, results: PollResults) {
   if (tool === 'option') return true
-  // A question takes one variant at most, so neither is offered on a
-  // calendar or on a question that already has one.
-  if (tool === 'budget_variant' || tool === 'sequential_variant') {
+  // A question takes one variant at most, so none is offered on a calendar
+  // or on a question that already has one.
+  if (tool === 'budget_variant' || tool === 'sequential_variant' || tool === 'weighted_variant') {
     if (results.calendar || results.weighted || isBudgetKind(results.kind)) return false
     if (results.option_count < 2) return false
     // Weighing a ballot by its voter discloses nothing only where the sheet
-    // already shows every ballot with a name on it (`poll_sequential`).
+    // already shows every ballot with a name on it (`poll_sequential`,
+    // `poll_weighted`).
     return (
       tool === 'budget_variant' || (results.voters_shown === true && results.ballots_shown === true)
     )

@@ -517,6 +517,10 @@ export type Database = {
         Args: { p_given: number[]; p_kind: string; p_poll_id: string }
         Returns: Json
       }
+      get_poll_weighted: {
+        Args: { p_kind: string; p_poll_id: string; p_weights: number[] }
+        Returns: Json
+      }
       get_poll_ranking: { Args: { p_poll_id: string }; Returns: Json }
       get_poll_results: { Args: { p_poll_id: string }; Returns: Json }
       get_poll_carried_weights: { Args: { p_poll_id: string }; Returns: Json }
@@ -663,6 +667,10 @@ export type Database = {
       }
       open_poll_sequential: {
         Args: { p_given: number[]; p_kind: string; p_poll_id: string }
+        Returns: Json
+      }
+      open_poll_weighted: {
+        Args: { p_kind: string; p_poll_id: string; p_weights: number[] }
         Returns: Json
       }
       open_poll_ranking: { Args: { p_poll_id: string }; Returns: Json }

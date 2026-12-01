@@ -78,6 +78,9 @@ export function OpenPollPanel({
   // The creator runs the poll, and the sample has nobody to send anything.
   const canWatch = !isCreator && !isSampleId(pollId)
   const finished = view.results_available || view.is_closed
+  // A changed vote's scores, while the ballot is open again. Held here rather
+  // than in `Voted` because the live tally below stands down while it is.
+  const [revising, setRevising] = useState<Record<string, number> | null>(null)
 
   // A signed-in account that answers is in the poll's audience already (see
   // poll_answering_accounts), so it files no watch. An anonymous session has
@@ -205,12 +208,15 @@ export function OpenPollPanel({
 
   // A live poll's tally so far, in the order a finished poll draws its own:
   // the tally, the roster, the sheet. Each new view re-reads them.
-  const live = showsLiveResults({
+  // Not while a ballot is on screen, new or being changed: a tally moving under
+  // it pulls the voter's eye off their own scores.
+  const tallying = showsLiveResults({
     live: view.poll.live_results,
     soliciting: view.soliciting,
     finished,
     votedCount: view.voted_count,
   })
+  const live = tallying && view.voted && !revising
 
   // Only the card that swaps moves its height: the roster under it is pushed
   // down as it grows, rather than sitting inside the clip and being uncovered.
@@ -222,7 +228,9 @@ export function OpenPollPanel({
             pollId={pollId}
             view={view}
             isCreator={isCreator}
-            inProgressShown={live}
+            inProgressShown={tallying}
+            revising={revising}
+            onRevising={setRevising}
             voterName={needsName ? voterName : undefined}
             onRevised={onChanged}
             questionStrip={questionStrip}
@@ -237,7 +245,7 @@ export function OpenPollPanel({
             carried={view.sequential ? (view.carried_names ?? []) : undefined}
             listed={view.weighs_voters}
             isCreator={isCreator}
-            inProgressShown={live}
+            inProgressShown={tallying}
             onVoted={onFirstVote ?? onChanged}
             questionStrip={questionStrip}
           />
@@ -285,6 +293,8 @@ function Voted({
   view,
   isCreator,
   inProgressShown,
+  revising,
+  onRevising: setRevising,
   voterName,
   onRevised,
   questionStrip,
@@ -294,6 +304,9 @@ function Voted({
   view: OpenPollView
   isCreator: boolean
   inProgressShown: boolean
+  /** The scores being changed, while the ballot is open again; held by the panel. */
+  revising: Record<string, number> | null
+  onRevising: (scores: Record<string, number> | null) => void
   /** Drawn disabled, showing the name on the ballot; Edit vote opens it again. */
   voterName?: VoterName
   onRevised: () => void
@@ -301,10 +314,10 @@ function Voted({
   banner?: ReactNode
 }) {
   const { session } = useAuth()
-  const [revising, setRevising] = useState<Record<string, number> | null>(null)
   const [fetching, setFetching] = useState(false)
-  // Without scores in hand, offer no Edit rather than an empty ballot that
-  // would overwrite real ones.
+  // open_poll_view hands back the scores of any ballot it says is yours, so
+  // these are always here; the check only guards against opening an empty
+  // ballot that would overwrite real ones, should that ever change.
   const scores = view.your_scores
 
   // Signed out, only this browser's key reaches the ballot, so the scores in
@@ -366,10 +379,7 @@ function Voted({
           {questionStrip}
           <Stack gap={2}>
             <Group justify="space-between" wrap="wrap" gap="sm">
-              <RevealNote
-                reveal={{ kind: 'open', inProgressShown, isCreator }}
-                canRevise={!!scores}
-              />
+              <RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />
               {scores && (
                 <Button
                   variant="light"
@@ -495,7 +505,7 @@ function OpenBallot({
           draft={draft}
           nameField={nameField}
           questionStrip={questionStrip}
-          note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
+          note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />}
           beforeSubmit={checkName}
           onSubmit={send}
           onVoted={onVoted}
@@ -512,7 +522,7 @@ function OpenBallot({
       draft={draft}
       nameField={nameField}
       questionStrip={questionStrip}
-      note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
+      note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />}
       beforeSubmit={checkName}
       onSubmit={send}
       onVoted={onVoted}
