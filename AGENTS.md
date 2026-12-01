@@ -1496,6 +1496,17 @@ Home Screen), opening standalone. Three files:
   tags, which iOS still needs (it takes the home-screen name from
   `apple-mobile-web-app-title`).
 
+**Installed, the app cannot be pinch-zoomed; in a browser tab it can.** In
+an app window a pinch is nearly always a slip while scrolling or painting,
+and a tab is where a reader expects to zoom. An inline script in `index.html`
+decides from `display-mode: standalone` (or iOS's `navigator.standalone`),
+asked at the time rather than once, since Chromium's *Open in app* moves a
+live tab into an app window. Android takes `user-scalable=no` on the viewport
+tag (its *Force enable zoom* setting still wins); iOS ignores that tag, so
+the pinch is refused by cancelling WebKit's `gesturestart`. axe flags
+`user-scalable=no`, and the browser suite, which never runs standalone, never
+sees it. Text size from the OS is unaffected.
+
 `src/lib/serviceWorker.ts` registers the worker in the built app only — a
 worker caching dev-server modules serves the previous edit. Use
 `npm run build && npm run preview`, and DevTools → Application to see why

@@ -72,6 +72,41 @@
           .setAttribute('content', computed === 'dark' ? '#242424' : '#ffffff')
       } catch (e) {}
     </script>
+    <script>
+      // No pinch-zoom in the installed app, where it is almost always a slip
+      // and nothing like it exists in a native app; a browser tab keeps it.
+      // Android honours the viewport tag (and its "force enable zoom"
+      // accessibility setting still overrides it). iOS ignores
+      // user-scalable=no everywhere, so its pinch is refused through
+      // gesturestart, which only WebKit fires. Both ask at the time rather
+      // than once, since Chromium's "Open in app" moves a live tab into an
+      // app window. See "Installing it to a home screen" in AGENTS.md.
+      try {
+        var standaloneQuery = window.matchMedia('(display-mode: standalone)')
+        var installed = function () {
+          return standaloneQuery.matches || window.navigator.standalone === true
+        }
+        var viewport = document.querySelector('meta[name="viewport"]')
+        var browserViewport = viewport.getAttribute('content')
+        var fitViewport = function () {
+          viewport.setAttribute(
+            'content',
+            installed()
+              ? browserViewport + ', maximum-scale=1.0, user-scalable=no'
+              : browserViewport,
+          )
+        }
+        fitViewport()
+        standaloneQuery.addEventListener('change', fitViewport)
+        document.addEventListener(
+          'gesturestart',
+          function (event) {
+            if (installed()) event.preventDefault()
+          },
+          { passive: false },
+        )
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
