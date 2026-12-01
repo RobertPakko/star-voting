@@ -811,7 +811,7 @@ function Waiting({
           </Group>
           <Progress value={pct} />
           <Group justify="space-between" wrap="wrap" gap="sm">
-            <RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise grow />
+            <RevealNote reveal={{ kind: 'invite', inProgressShown }} grow />
             <Button
               variant="light"
               onClick={handleRevise}
@@ -946,7 +946,7 @@ function VoteForm({
           draft={draft}
           nameField={nameField}
           questionStrip={questionStrip}
-          note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise />}
+          note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} />}
           beforeSubmit={checkName}
           onSubmit={send}
           onVoted={onVoted}
@@ -963,7 +963,7 @@ function VoteForm({
       draft={draft}
       nameField={nameField}
       questionStrip={questionStrip}
-      note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} canRevise />}
+      note={<RevealNote reveal={{ kind: 'invite', inProgressShown }} />}
       beforeSubmit={checkName}
       onSubmit={send}
       onVoted={onVoted}

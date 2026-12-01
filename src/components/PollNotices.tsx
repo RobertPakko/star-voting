@@ -64,33 +64,24 @@ function revealEvent(reveal: Reveal) {
  * when they arrive is the line that says when the window shuts. Shown on the
  * ballot as it is filled in and on the card the voter comes back to
  * afterwards, which is why it is a component rather than a string.
- *
- * `canRevise` is false in one place only: an open-poll ballot cast before the
- * database could hand it back has nothing to reopen, so it is not offered
- * something that could not happen.
  */
 export function RevealNote({
   reveal,
-  canRevise = false,
   grow = false,
 }: {
   reveal: Reveal
-  canRevise?: boolean
   /** Share the row with a control rather than sitting beside it. */
   grow?: boolean
 }) {
   const event = revealEvent(reveal)
   // A live poll's results are already on screen, so its one fact left is how
-  // long the vote stays open; said in one sentence where it can be changed.
-  const text = !reveal.inProgressShown
-    ? `Results are revealed once ${event}.`
-    : canRevise
-      ? `You can edit your vote until ${event}.`
-      : `The poll is locked once ${event}.`
+  // long the vote stays open.
   return (
     <Text size="sm" c="dimmed" style={grow ? { flex: 1, minWidth: 220 } : undefined}>
-      {text}
-      {canRevise && !reveal.inProgressShown && (
+      {reveal.inProgressShown
+        ? `You can edit your vote until ${event}.`
+        : `Results are revealed once ${event}.`}
+      {!reveal.inProgressShown && (
         <>
           <br />
           You can change your vote until then.

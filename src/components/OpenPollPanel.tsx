@@ -315,8 +315,9 @@ function Voted({
 }) {
   const { session } = useAuth()
   const [fetching, setFetching] = useState(false)
-  // Without scores in hand, offer no Edit rather than an empty ballot that
-  // would overwrite real ones.
+  // open_poll_view hands back the scores of any ballot it says is yours, so
+  // these are always here; the check only guards against opening an empty
+  // ballot that would overwrite real ones, should that ever change.
   const scores = view.your_scores
 
   // Signed out, only this browser's key reaches the ballot, so the scores in
@@ -378,10 +379,7 @@ function Voted({
           {questionStrip}
           <Stack gap={2}>
             <Group justify="space-between" wrap="wrap" gap="sm">
-              <RevealNote
-                reveal={{ kind: 'open', inProgressShown, isCreator }}
-                canRevise={!!scores}
-              />
+              <RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />
               {scores && (
                 <Button
                   variant="light"
@@ -507,7 +505,7 @@ function OpenBallot({
           draft={draft}
           nameField={nameField}
           questionStrip={questionStrip}
-          note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
+          note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />}
           beforeSubmit={checkName}
           onSubmit={send}
           onVoted={onVoted}
@@ -524,7 +522,7 @@ function OpenBallot({
       draft={draft}
       nameField={nameField}
       questionStrip={questionStrip}
-      note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} canRevise />}
+      note={<RevealNote reveal={{ kind: 'open', inProgressShown, isCreator }} />}
       beforeSubmit={checkName}
       onSubmit={send}
       onVoted={onVoted}
