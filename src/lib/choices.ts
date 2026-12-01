@@ -209,7 +209,7 @@ export const VARIANTS: Record<Variant, { label: string; section: string; blurb: 
     label: 'Sequential poll',
     section: 'sequential-polls',
     blurb:
-      'weighs each ballot by what its voter got from earlier polls, so that over a run of polls everybody gets a turn.',
+      'reweights votes according to results from earlier polls, so that across multiple polls everyone gets a turn.',
   },
   weighted: {
     label: 'Weighted poll',

@@ -3131,7 +3131,7 @@ editor in typed order, a calendar chronologically.
 
 ### Scoring an option
 
-The stars are Mantine's `Rating` (`BallotCard`), at size `md` with
+The stars are Mantine's `Rating` (`BallotCard`), at size `lg` with
 `allowClear`. **It needs `@mantine/core` 9.6.3 or later**: before that it set
 the score on `touchstart`, so a finger landing on a row to scroll scored it,
 and the click the browser synthesises after a tap could apply it a second

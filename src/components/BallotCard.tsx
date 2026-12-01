@@ -115,7 +115,7 @@ export function BallotCard({
               <Rating
                 role="radiogroup"
                 aria-label={`Score for ${option.name}`}
-                size="md"
+                size="lg"
                 allowClear
                 getSymbolLabel={starsLabel}
                 value={values[option.id] ?? 0}

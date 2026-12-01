@@ -58,7 +58,9 @@ function revealSentence(reveal: Reveal) {
   } else if (reveal.isCreator) {
     return revealText + 'you close the poll.'
   }
-  return revealText + 'the poll is closed by its creator.'
+  return reveal.inProgressShown
+    ? revealText + 'the poll is closed by its creator.'
+    : revealText + 'the poll is closed.'
 }
 
 /**
