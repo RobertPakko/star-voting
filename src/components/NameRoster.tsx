@@ -2,6 +2,7 @@ import { Badge, Card, Group, Stack, Text, Title, VisuallyHidden } from '@mantine
 import { badgeColor, outlineInk } from '../lib/badgeColors'
 import { useArrivalOrder, useArrivals } from '../lib/useArrivals'
 import arrival from './badgeArrival.module.css'
+import { typedBadge } from '../lib/badgeText'
 
 /**
  * The names themselves, for the two rosters that are nothing but names: no
@@ -60,6 +61,7 @@ export function NameRoster({
             {shown.map((name) => (
               <Badge
                 key={name}
+                {...typedBadge}
                 variant="light"
                 color={badgeColor.done}
                 className={arriving.has(name) ? arrival.arriving : undefined}
@@ -71,6 +73,7 @@ export function NameRoster({
             {pending.map((name) => (
               <Badge
                 key={`pending:${name}`}
+                {...typedBadge}
                 variant="outline"
                 color={owed.color}
                 title={owed.label}

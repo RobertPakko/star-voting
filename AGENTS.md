@@ -2362,6 +2362,13 @@ every badge colour in the app (badges from different files land side by side,
 so choosing at the call site is how two meanings end up one colour). Add a key
 there before adding a badge.
 
+**A badge holding somebody's own words keeps their case.** Mantine letters a
+badge in bold capitals, which suits the app's fixed labels (*Open link*, *In
+progress*) and nothing a person typed: a question, a voter's name or address,
+or the winning option in capitals is hard to read and is not what was written.
+Those badges spread `typedBadge` (`src/lib/badgeText.ts`); the app's own
+labels are left as Mantine draws them.
+
 The wording is deliberately not symmetrical: respondents are **shown** or
 **hidden** (hidden lists nobody), ballots are **published** or **private**.
 An anonymous ballot is the combination respondents hidden + ballots

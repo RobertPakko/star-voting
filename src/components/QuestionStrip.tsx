@@ -4,6 +4,7 @@ import { Anchor, Badge, Divider, Group, Stack, Text, VisuallyHidden } from '@man
 import { badgeColor } from '../lib/badgeColors'
 import { announce } from '../lib/announce'
 import { noteArrival, noteLeaving, noteLooks, slideAlong } from '../lib/questionSlide'
+import { typedBadge } from '../lib/badgeText'
 
 /**
  * The question last announced, by the poll it belongs to (its first
@@ -209,6 +210,7 @@ export function QuestionStrip({
                 maw="100%"
                 styles={WRAP}
                 data-question-key={question.key}
+                {...typedBadge}
                 aria-current="step"
               >
                 {question.title}
@@ -227,6 +229,7 @@ export function QuestionStrip({
                   maw="100%"
                   styles={WRAP}
                   data-question-key={question.key}
+                  {...typedBadge}
                   style={{ cursor: 'pointer' }}
                 >
                   {question.title}

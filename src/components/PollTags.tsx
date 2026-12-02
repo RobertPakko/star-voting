@@ -4,6 +4,7 @@ import { badgeColor, countBadge } from '../lib/badgeColors'
 import type { PollMode } from '../lib/types'
 import classes from './PollTags.module.css'
 import { announce } from '../lib/announce'
+import { typedBadge } from '../lib/badgeText'
 
 /**
  * The row of four badges describing a poll, identical on every screen: the
@@ -215,6 +216,7 @@ export function PollStateBadge({
         maw="40%"
         style={{ flexShrink: 0, flexGrow: 0 }}
         title={winner}
+        {...typedBadge}
       >
         {winner}
       </Badge>

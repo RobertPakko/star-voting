@@ -20,6 +20,7 @@ import arrival from './badgeArrival.module.css'
 import { VOTER_NAME_MAX, WEIGHT_MAX } from '../lib/limits'
 import { weightError } from '../lib/pollForm'
 import type { Invitee, PollStatus } from '../lib/types'
+import { typedBadge } from '../lib/badgeText'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -273,6 +274,7 @@ export function Respondents({
               return (
                 <Badge
                   key={invitee.id}
+                  {...typedBadge}
                   maw="100%"
                   variant={mark === null ? 'default' : mark.answered ? 'light' : 'outline'}
                   color={mark?.color}
