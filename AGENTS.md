@@ -2366,8 +2366,9 @@ there before adding a badge.
 badge in bold capitals, which suits the app's fixed labels (*Open link*, *In
 progress*) and nothing a person typed: a question, a voter's name or address,
 or the winning option in capitals is hard to read and is not what was written.
-Those badges spread `typedBadge` (`src/lib/badgeText.ts`); the app's own
-labels are left as Mantine draws them.
+Those badges spread `typedBadge` (`src/lib/badgeText.ts`), which also draws
+them at 14px rather than a badge's 11px, too small for lower case; the app's
+own labels are left as Mantine draws them.
 
 The wording is deliberately not symmetrical: respondents are **shown** or
 **hidden** (hidden lists nobody), ballots are **published** or **private**.
