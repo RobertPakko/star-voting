@@ -141,7 +141,9 @@ export function noteArrival(
 
   if (left && left.poll === poll && left.question === from) {
     leaving = null
-    pushOut(left, side, distance, start)
+    // Pinned to the page, as the highlight's copies are: a crossing can
+    // change the page's height and so move it under a reader scrolled down.
+    pushOut(left, side, distance, start, { scrolls: true })
   }
 }
 
@@ -184,6 +186,13 @@ export function slideAlong(strip: HTMLElement | null, poll: string, question: st
  * copies are over the page rather than in the strip, so a strip replaced
  * mid-crossing — a skeleton's giving way to the question's — leaves them
  * where they are.
+ *
+ * **They are pinned to the page, not the screen**: placed absolutely, at the
+ * badge's place in the document. A crossing often changes the page's height,
+ * and when the reader is scrolled down, a shorter question pulls the scroll
+ * position up with it; the strip moves on screen, and a copy fixed to the
+ * screen was left standing over the ballot. `body` is not positioned, so the
+ * copies are placed from the top of the document.
  */
 function fadeMarks(strip: HTMLElement, poll: string, from: string, to: string, start: number) {
   const was = looks
@@ -198,9 +207,9 @@ function fadeMarks(strip: HTMLElement, poll: string, from: string, to: string, s
     backing.setAttribute('aria-hidden', 'true')
     backing.inert = true
     Object.assign(backing.style, {
-      position: 'fixed',
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
+      position: 'absolute',
+      left: `${rect.left + window.scrollX}px`,
+      top: `${rect.top + window.scrollY}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
       borderRadius: getComputedStyle(now).borderRadius,
