@@ -15,6 +15,20 @@ import { noteArrival, noteLeaving, noteLooks, slideAlong } from '../lib/question
 let lastShown: { poll: string; question: string } | null = null
 
 /**
+ * A badge is one line and ellipsised by default, but a question's title
+ * appears nowhere else on the page, so a long one wraps rather than being cut.
+ */
+const WRAP = {
+  root: { height: 'auto', paddingBlock: 2 },
+  label: {
+    whiteSpace: 'normal',
+    overflow: 'visible',
+    textOverflow: 'clip',
+    overflowWrap: 'anywhere',
+  },
+} as const
+
+/**
  * Where you are in a poll that asks more than one question, and how to reach
  * the rest of it.
  *
@@ -139,9 +153,8 @@ export function QuestionStrip({
     <>
       <Stack gap="xs" ref={root}>
         <Group justify="space-between" wrap="nowrap" gap="sm" align="center">
-          {/* The counter, not the title: the title is the page heading right
-            below this, and saying it twice would push the ballot down for
-            nothing. */}
+          {/* The counter, not the title: the open question's badge below
+            already names it. */}
           <Text size="sm" fw={500}>
             {index >= 0
               ? `Question ${index + 1} of ${questions.length}`
@@ -193,7 +206,8 @@ export function QuestionStrip({
                 variant="filled"
                 color={`${color}.3`}
                 autoContrast
-                maw={220}
+                maw="100%"
+                styles={WRAP}
                 data-question-key={question.key}
                 aria-current="step"
               >
@@ -210,7 +224,8 @@ export function QuestionStrip({
                 <Badge
                   variant="light"
                   color={color}
-                  maw={220}
+                  maw="100%"
+                  styles={WRAP}
                   data-question-key={question.key}
                   style={{ cursor: 'pointer' }}
                 >

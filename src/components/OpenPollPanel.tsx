@@ -228,7 +228,7 @@ export function OpenPollPanel({
             pollId={pollId}
             view={view}
             isCreator={isCreator}
-            inProgressShown={tallying}
+            inProgressShown={!!view.poll.live_results}
             revising={revising}
             onRevising={setRevising}
             voterName={needsName ? voterName : undefined}
@@ -245,7 +245,7 @@ export function OpenPollPanel({
             carried={view.sequential ? (view.carried_names ?? []) : undefined}
             listed={view.weighs_voters}
             isCreator={isCreator}
-            inProgressShown={tallying}
+            inProgressShown={!!view.poll.live_results}
             onVoted={onFirstVote ?? onChanged}
             questionStrip={questionStrip}
           />

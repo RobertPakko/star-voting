@@ -609,7 +609,7 @@ export function PollDetail({
                 <VoteForm
                   poll={poll}
                   options={options}
-                  inProgressShown={tallying}
+                  inProgressShown={!!poll.live_results}
                   voterName={invitedByName ? voterName : undefined}
                   yourName={yourName}
                   initial={revising}
@@ -624,7 +624,7 @@ export function PollDetail({
                 <Waiting
                   status={status}
                   pollId={poll.id}
-                  inProgressShown={tallying}
+                  inProgressShown={!!poll.live_results}
                   removed={removedHere.removed}
                   onRestored={removedHere.onRestored}
                   onRevise={setRevising}
@@ -644,7 +644,7 @@ export function PollDetail({
                 key={refreshKey}
                 poll={poll}
                 options={options}
-                inProgressShown={tallying}
+                inProgressShown={!!poll.live_results}
                 voterName={invitedByName ? voterName : undefined}
                 yourName={yourName}
                 onVoted={advance ?? reloadPage}

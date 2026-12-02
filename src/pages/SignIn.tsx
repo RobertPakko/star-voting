@@ -152,7 +152,7 @@ export function SignIn() {
 
   return (
     // The main landmark, since this card is drawn outside the app shell.
-    <Center component="main" h="100vh">
+    <Center component="main" mih="100dvh" px="md" py="xl">
       <Stack gap={0} w={360} maw="100%">
         {!sent && (
           <div>
