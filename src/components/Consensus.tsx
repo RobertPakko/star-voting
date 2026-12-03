@@ -184,11 +184,10 @@ export function ConsensusBody({
             eventFor={eventFor}
             named={!bannered || leftOut.length > 0}
             pollId={key}
+            hint={!sample}
           />
         </Stack>
       )}
-
-      {!sample && <RemoveHint />}
     </Stack>
   )
 }
@@ -218,6 +217,7 @@ function Answer({
   eventFor,
   named,
   pollId,
+  hint,
 }: {
   consensus: ConsensusResult
   /** Whether the options are a calendar's, which names the kind as times. */
@@ -229,6 +229,8 @@ function Answer({
   named: boolean
   /** What the coin is seeded on, where options are level; see coinFlip. */
   pollId: string
+  /** Whether to say, under the bars, that an option can be removed. */
+  hint: boolean
 }) {
   const options = relabelScores(consensus.options, h24)
   const { winner_id: winnerId, floor, tied_count: tied, decided_at: at } = consensus
@@ -261,7 +263,9 @@ function Answer({
       {tieBreak && (
         <RoundCard title="Tie-break">
           <Stack gap="xs">
-            {tied > 1 && (
+            {/* Where every option sharing the minimum is level, the sentence
+                saying so already says why there is no winner. */}
+            {tied > 1 && level.length !== tied && (
               <Text size="sm">
                 {tied === consensus.option_count
                   ? `Every option was given a minimum score of ${floor}`
@@ -341,6 +345,7 @@ function Answer({
               The top {options.length} of {consensus.option_count} options.
             </Text>
           )}
+          {hint && <RemoveHint />}
         </Stack>
       </RoundCard>
     </>
