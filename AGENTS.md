@@ -886,26 +886,36 @@ header's top before the switch and a `useLayoutEffect` scrolls by however far
 it moved, so a shorter view does not leave the reader halfway down the page.
 If the document is too short, the calendar is brought to the top instead.
 
-**The time column is sticky** (`STICKY_TIMES`); the library's `weekViewInner`
+**The time column is sticky** (`STICKY_TIMES`), for a week wider than its
+box (seven columns of 5rem above 560px); the library's `weekViewInner`
 is `overflow: hidden`, which has to be opened up or a sticky element has
 nothing to stick to. **It is aligned to the rows** (`hoursColumn`): the library
 draws one box per whole hour from the top of the grid, so on an axis starting
 at, say, 14:30, the column is padded by the partial first hour and cut to the
 grid's height. The day view also restores the first label's top border.
 
-**Touch: sideways scrolls, downwards paints** (`PAN_SIDEWAYS`). The library
-gives every slot `touch-action: none`; `pan-x pinch-zoom` on each slot hands
-the sideways axis back to the browser. Greyed cells get `pan-x pan-y
-pinch-zoom` (`outOfBoundsSlot`), since there is no stroke to keep the
-vertical axis for. When the browser takes a gesture it fires `pointercancel`,
-which the library's drag hook does not listen for, leaving a drag open that
-the next `pointerup` anywhere would commit; `cancelled` sends a synthetic
-`pointerup` on the next frame with a flag that stops it painting.
+**A phone shows the whole week**, as a phone's own calendar does: under
+560px the hours are `9am` (`compactHour`), each heading is the weekday over
+the date, and no column has a minimum width, in the month too. Nothing
+scrolls sideways, which is what frees a sideways swipe.
 
-**The month gives up its drag on touch** (`withDragSlotSelect={!touch}`): a
-drag across a month uses both axes, so there is none to hand to the browser,
-and seven columns at the library's minimum width overflow a phone. Taps still
-fill a day. `(pointer: coarse)` is read on the first render.
+**Touch: a swipe moves, a tap paints a cell, a long press and a drag
+paints a stretch** (`useTouchGestures`). Every slot and month day is
+`pan-y pinch-zoom` (`PAN_DOWNWARDS`; the library gives them `touch-action:
+none`), so up and down scroll the page wherever the finger lands, and a
+sideways swipe steps the range as the arrows do (dead where they are). The
+library's drag still starts on every `pointerdown`, but its `onSlotDragEnd` is
+kept only once the finger has rested `LONG_PRESS_MS` (`committing`); until
+then its selection is hidden (`data-touch-resting`, in `index.css`), so a
+scroll or swipe that wanders into the next cell paints nothing, and the
+selection appearing is the sign the press took. After that every `touchmove`
+is cancelled, from a native non-passive listener (React's are passive), so
+the browser never takes the stroke for a scroll; this also gives the month
+its drag on touch. There is deliberately no hint line about the long press.
+When the browser does take a gesture it fires `pointercancel`, which the
+library's drag hook does not listen for, leaving a drag open that the next
+`pointerup` anywhere would commit; `cancelled` sends a synthetic `pointerup`
+on the next frame with a flag that stops it painting.
 
 **Greyed stretches draw no row lines** (`NO_ROW_LINE`), so a greyed morning
 is one block. The month is left alone: its days draw the outer frame.

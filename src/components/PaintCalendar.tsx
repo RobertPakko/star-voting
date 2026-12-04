@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { Group, Popover, Tooltip } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
@@ -147,10 +148,21 @@ function eventBody(event: ScheduleEventData) {
 }
 
 /**
- * On a finger, sideways scrolls the days and downwards paints. Needed because
- * the library gives every slot `touch-action: none`. Mouse is unaffected.
+ * On a finger, up and down scroll the page; sideways is left to us (a swipe
+ * changes the range) and painting waits for a long press (`useTouchGestures`).
+ * Needed because the library gives every drag target `touch-action: none`.
+ * Mouse is unaffected.
  */
-const PAN_SIDEWAYS = { touchAction: 'pan-x pinch-zoom' }
+const PAN_DOWNWARDS: CSSProperties = { touchAction: 'pan-y pinch-zoom' }
+
+/** How long a finger rests on a cell before a drag paints, in ms. */
+const LONG_PRESS_MS = 300
+
+/** How far a finger may wander, in px, and still be resting. */
+const REST_SLOP = 8
+
+/** How far sideways, in px, a finger must travel for a swipe. */
+const SWIPE_MIN = 50
 
 const outOfBounds = {
   disabled: true,
@@ -173,12 +185,134 @@ const NO_ROW_LINE = { borderTopColor: 'transparent' }
 
 /**
  * An out-of-bounds time slot. It still carries the library's drag index (and
- * so `touch-action: none`), and has no stroke to protect, so it scrolls both
- * ways. Month days don't need this: their drag is off on touch.
+ * so `touch-action: none`), so it is handed back to scrolling like any other.
  */
 const outOfBoundsSlot = {
   ...outOfBounds,
-  style: { ...outOfBounds.style, ...NO_ROW_LINE, touchAction: 'pan-x pan-y pinch-zoom' },
+  style: { ...outOfBounds.style, ...NO_ROW_LINE, ...PAN_DOWNWARDS },
+}
+
+/** `outOfBounds`, for a month day, which carries a drag index too. */
+const outOfBoundsDay = {
+  ...outOfBounds,
+  style: { ...outOfBounds.style, ...PAN_DOWNWARDS },
+}
+
+/** An hour label short enough for seven columns to fit a phone: `9am`, `09`. */
+function compactHour(minutes: number, h24: boolean): string {
+  const hours = Math.floor(minutes / 60) % 24
+  if (h24) return String(hours).padStart(2, '0')
+  return `${hours % 12 || 12}${hours < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * What a finger does on a calendar: a long press, then a drag, paints; a
+ * sideways swipe calls `onSwipe`; anything else is the browser's (a vertical
+ * scroll) or the cell's own click (a tap).
+ *
+ * The library's drag still starts on every `pointerdown` and draws its
+ * selection; `committing` says whether its `onSlotDragEnd` should be kept.
+ * Until the press has rested long enough it is not, and the selection is
+ * hidden (`data-touch-resting`, in index.css), so a scroll or a swipe that
+ * wandered into the next cell paints nothing. Once it has, every `touchmove`
+ * is cancelled, which keeps the browser from taking the drag for a scroll.
+ * React's own touch listeners are passive and cannot cancel, hence the native
+ * ones here.
+ */
+function useTouchGestures(
+  box: RefObject<HTMLDivElement | null>,
+  { paints, onSwipe }: { paints: boolean; onSwipe: (by: 1 | -1) => void },
+) {
+  const painting = useRef(false)
+  const latest = useRef({ paints, onSwipe })
+  latest.current = { paints, onSwipe }
+
+  useEffect(() => {
+    const node = box.current
+    if (!node) return
+    let start: { x: number; y: number; at: number } | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function rest() {
+      clearTimeout(timer)
+      node!.removeAttribute('data-touch-resting')
+    }
+
+    function onStart(e: TouchEvent) {
+      rest()
+      painting.current = false
+      if (e.touches.length !== 1) {
+        start = null
+        return
+      }
+      const touch = e.touches[0]
+      start = { x: touch.clientX, y: touch.clientY, at: e.timeStamp }
+      const target = e.target as Element | null
+      if (!latest.current.paints || !target?.closest('[data-drag-slot-index]')) return
+      node!.setAttribute('data-touch-resting', '')
+      timer = setTimeout(() => {
+        painting.current = true
+        node!.removeAttribute('data-touch-resting')
+        navigator.vibrate?.(10)
+      }, LONG_PRESS_MS)
+    }
+
+    function onMove(e: TouchEvent) {
+      if (painting.current) {
+        if (e.cancelable) e.preventDefault()
+        return
+      }
+      if (!start) return
+      const touch = e.touches[0]
+      const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y)
+      if (moved > REST_SLOP) clearTimeout(timer)
+    }
+
+    function onEnd(e: TouchEvent) {
+      const wasPainting = painting.current
+      rest()
+      // The library's pointerup, which reads `committing`, has already run.
+      painting.current = false
+      if (wasPainting || !start || e.changedTouches.length !== 1) return
+      const touch = e.changedTouches[0]
+      const dx = touch.clientX - start.x
+      const dy = touch.clientY - start.y
+      start = null
+      if (Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+        latest.current.onSwipe(dx < 0 ? 1 : -1)
+      }
+    }
+
+    function onCancel() {
+      rest()
+      painting.current = false
+      start = null
+    }
+
+    // A long press would otherwise open the context menu or select text.
+    function onMenu(e: Event) {
+      if (latest.current.paints) e.preventDefault()
+    }
+
+    node.addEventListener('touchstart', onStart, { passive: true })
+    node.addEventListener('touchmove', onMove, { passive: false })
+    node.addEventListener('touchend', onEnd)
+    node.addEventListener('touchcancel', onCancel)
+    node.addEventListener('contextmenu', onMenu)
+    return () => {
+      rest()
+      node.removeEventListener('touchstart', onStart)
+      node.removeEventListener('touchmove', onMove)
+      node.removeEventListener('touchend', onEnd)
+      node.removeEventListener('touchcancel', onCancel)
+      node.removeEventListener('contextmenu', onMenu)
+    }
+  }, [box])
+
+  /** Whether a drag that has just ended should paint. A mouse's always does. */
+  return function committing(): boolean {
+    return painting.current || !box.current?.hasAttribute('data-touch-resting')
+  }
 }
 
 /** `outOfBoundsRead`, for a time slot. */
@@ -215,6 +349,15 @@ function hoursColumn(axis: DailyWindow, granularity: number) {
 
 /** The library uppercases slot labels, turning `9:00am` into `9:00AM`. */
 const SLOT_LABEL: CSSProperties = { textTransform: 'none' }
+
+/** A short hour label, flush with the column's edge. */
+const NARROW_LABEL: CSSProperties = { fontSize: 'var(--mantine-font-size-xs)', paddingInline: 2 }
+
+/** A phone's week heading: the weekday over the date, in a column too narrow for both side by side. */
+const NARROW_HEADINGS = {
+  weekViewDayLabel: { flexDirection: 'column', gap: 2, paddingInline: 0, minWidth: 0 },
+  weekViewDayWeekday: { fontSize: 'var(--mantine-font-size-xs)' },
+} as const
 
 /**
  * Pins the time column while a wide week scrolls sideways. `weekViewInner` has
@@ -316,11 +459,15 @@ export function PaintCalendar({
   const [view, setView] = useState<ScheduleViewLevel>(daily ? 'month' : 'week')
   const h24 = use24HourTime()
   const showing = daily ? 'month' : view
-  const narrowLabels = useMediaQuery('(max-width: 560px)', false, {
+  // On a phone the whole week fits, as a phone's own calendar does: short
+  // hour labels, the weekday over the date, and no floor on a column's width.
+  // Nothing then scrolls sideways, which leaves a sideways swipe free to
+  // change the range.
+  const narrow = useMediaQuery('(max-width: 560px)', false, {
     getInitialValueInEffect: false,
   })
-  const timeLabelWidth = narrowLabels ? (h24 ? '3rem' : '4.25rem') : '5rem'
-  const daySlotWidth = narrowLabels ? '3rem' : '5rem'
+  const timeLabelWidth = narrow ? (h24 ? '1.75rem' : '2.5rem') : '5rem'
+  const daySlotWidth = narrow ? '0px' : '5rem'
 
   const events = buildEvents(showing)
 
@@ -328,9 +475,7 @@ export function PaintCalendar({
   const header = useRef<HTMLDivElement>(null)
   const held = useRef<number | null>(null)
 
-  // Asked of the device, not the width. Read on first render so the month
-  // never mounts with a drag it loses a frame later.
-  const touch = useMediaQuery('(pointer: coarse)', false, { getInitialValueInEffect: false })
+  const box = useRef<HTMLDivElement>(null)
 
   /**
    * When the browser claims a swipe it fires `pointercancel`, but the
@@ -465,6 +610,14 @@ export function PaintCalendar({
   const back = stepTo(-1)
   const forward = stepTo(1)
 
+  const committing = useTouchGestures(box, {
+    paints: !readOnly,
+    onSwipe: (by) => {
+      const to = by > 0 ? forward : back
+      if (to !== null) setDate(to)
+    },
+  })
+
   /** The header's range label as a control: fill exactly what is on screen. */
   function fillVisible() {
     fillCells(cellsAcross(inView.from, inView.to))
@@ -487,7 +640,7 @@ export function PaintCalendar({
     '--week-view-min-slot-width': daySlotWidth,
   } as CSSProperties
   const monthStyle = {
-    '--min-day-width': '6rem',
+    '--min-day-width': narrow ? '0px' : '6rem',
   } as CSSProperties
 
   const grid = {
@@ -499,7 +652,8 @@ export function PaintCalendar({
     // which would otherwise be sliced through the middle.
     slotLabelFormat: (slot: string) => {
       const at = toMinutes(slot.slice(11, 16))
-      return at + 60 > toMinutes(axis.end) ? '' : formatTimeOfDay(at, h24)
+      if (at + 60 > toMinutes(axis.end)) return ''
+      return narrow ? compactHour(at, h24) : formatTimeOfDay(at, h24)
     },
     slotHeight: HOUR_HEIGHT,
     withAllDaySlots: false as const,
@@ -513,13 +667,13 @@ export function PaintCalendar({
       ? { viewportProps: { tabIndex: 0, role: 'region', 'aria-label': 'Calendar' } }
       : undefined,
     onSlotDragEnd: (fromSlot: string, toSlot: string) => {
-      if (!cancelled.current) paint(fromSlot, toSlot)
+      if (!cancelled.current && committing()) paint(fromSlot, toSlot)
     },
     getTimeSlotProps: ({ start }: { start: string }) =>
       open(granuleKey(start.slice(0, 10), toMinutes(start.slice(11, 16))))
         ? readOnly
           ? {}
-          : { style: PAN_SIDEWAYS }
+          : { style: PAN_DOWNWARDS }
         : readOnly
           ? outOfBoundsReadSlot
           : outOfBoundsSlot,
@@ -580,6 +734,8 @@ export function PaintCalendar({
       {/* Opts out of SmoothHeight: `showView` already holds the page still.
           `data-brush` drives the hover preview in index.css. */}
       <div
+        ref={box}
+        data-paint-box
         data-own-height
         data-brush={readOnly ? undefined : brushColor ? 'paint' : 'erase'}
         style={
@@ -597,16 +753,21 @@ export function PaintCalendar({
             style={monthStyle}
             events={events}
             onDayClick={fillDay}
-            // No drag on touch: a month drag spans both axes, so there is no
-            // axis to give the browser for scrolling. Turning the drag off is
-            // what removes `touch-action: none`; taps still fill days.
-            withDragSlotSelect={!touch && !readOnly}
+            withDragSlotSelect={!readOnly}
             mode={mode}
             onSlotDragEnd={(fromDay: string, toDay: string) => {
-              if (!cancelled.current) fillDays(fromDay, toDay)
+              if (!cancelled.current && committing()) fillDays(fromDay, toDay)
             }}
             onEventClick={erase}
-            getDayProps={(day) => (asks(day) ? {} : readOnly ? outOfBoundsRead : outOfBounds)}
+            getDayProps={(day) =>
+              asks(day)
+                ? readOnly
+                  ? {}
+                  : { style: PAN_DOWNWARDS }
+                : readOnly
+                  ? outOfBoundsRead
+                  : outOfBoundsDay
+            }
             // No red weekend headings.
             weekendDays={[]}
             firstDayOfWeek={WEEK_STARTS_ON}
@@ -666,7 +827,8 @@ export function PaintCalendar({
               styles={{
                 ...STICKY_TIMES,
                 weekViewSlotLabels: { ...STICKY_TIMES.weekViewSlotLabels, ...timeColumn },
-                weekViewSlotLabel: { ...SLOT_LABEL, ...labelHeight },
+                weekViewSlotLabel: { ...SLOT_LABEL, ...labelHeight, ...(narrow && NARROW_LABEL) },
+                ...(narrow && NARROW_HEADINGS),
               }}
               withWeekNumber={false}
               data-paint-calendar={calendarId}

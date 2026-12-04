@@ -155,6 +155,24 @@ body {
   .mantine-MonthView-monthViewDay:hover:not([data-drag-selected]) {
     background-color: transparent;
   }
+
+  /*
+   * A finger paints only after a long press (`useTouchGestures` in
+   * PaintCalendar); until then the drag the library has already started is
+   * not drawn, so a scroll or swipe never looks like painting. The selection
+   * appearing is how the reader learns the press took. A long press selects
+   * no text and opens no callout.
+   */
+  [data-touch-resting] [data-drag-selected] {
+    background-color: transparent !important;
+  }
+  [data-touch-resting] [data-drag-selected]::before {
+    display: none;
+  }
+  [data-paint-box] {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
 }
 
 /*
