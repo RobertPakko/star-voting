@@ -349,10 +349,13 @@ function hoursColumn(axis: DailyWindow, granularity: number) {
   }
 }
 
-/** The library uppercases slot labels, turning `9:00am` into `9:00AM`. */
-const SLOT_LABEL: CSSProperties = { textTransform: 'none' }
+/**
+ * An hour label, centred in its column as the weekdays are over theirs. The
+ * library right-aligns them, and uppercases them (`9:00am` into `9:00AM`).
+ */
+const SLOT_LABEL: CSSProperties = { textTransform: 'none', textAlign: 'center', paddingInline: 4 }
 
-/** A short hour label, flush with the column's edge. */
+/** A short hour label, in a column only as wide as it is. */
 const NARROW_LABEL: CSSProperties = { fontSize: 'var(--mantine-font-size-xs)', paddingInline: 2 }
 
 /** A phone's week heading: the weekday over the date, in a column too narrow for both side by side. */
