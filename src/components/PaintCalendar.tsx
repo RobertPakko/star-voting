@@ -821,6 +821,9 @@ export function PaintCalendar({
             style={dayStyle}
             styles={{
               dayViewSlotLabels: timeColumn,
+              // The library rounds a painted block in the week but squares it
+              // here; round it as the week does.
+              dayViewBackgroundEvent: { borderRadius: 'var(--mantine-radius-default)' },
               // This view drops the first label's top border; give it back
               // once padding has pushed that label down onto its own row.
               dayViewSlotLabel: {
@@ -829,6 +832,7 @@ export function PaintCalendar({
                   : undefined,
                 ...SLOT_LABEL,
                 ...labelHeight,
+                ...(narrow && NARROW_LABEL),
               },
             }}
             withAllDaySlot={false}
