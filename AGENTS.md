@@ -903,7 +903,12 @@ scrolls sideways, which is what frees a sideways swipe.
 paints a stretch** (`useTouchGestures`). Every slot and month day is
 `pan-y pinch-zoom` (`PAN_DOWNWARDS`; the library gives them `touch-action:
 none`), so up and down scroll the page wherever the finger lands, and a
-sideways swipe steps the range as the arrows do (dead where they are). The
+sideways swipe steps the range as the arrows do (dead where they are). **A
+step turns the calendar** as a page turn turns the poll list (`go`, with
+`lib/carousel.ts`'s push); a jump (*Back to*, `reveal`) or a change of view
+just redraws. The leaving copy carries the stylesheet greying its headings,
+so `go` renames the calendar id in it, or it would grey the arriving range's
+headings by the old range's places. The
 library's drag still starts on every `pointerdown`, but its `onSlotDragEnd` is
 kept only once the finger has rested `LONG_PRESS_MS` (`committing`); until
 then its selection is hidden (`data-touch-resting`, in `index.css`), so a

@@ -37,6 +37,8 @@ import {
   type ScheduleDay,
 } from '../lib/schedule'
 import { use24HourTime } from '../lib/clock'
+import { pushIn, pushOut, snapshotOf, timelineNow, type Snapshot } from '../lib/carousel'
+import { prefersReducedMotion } from '../lib/motion'
 import { DAY_BEFORE_MONTH, WEEK_STARTS_ON } from '../lib/locale'
 import type { DailyWindow, PollSchedule } from '../lib/types'
 
@@ -610,13 +612,47 @@ export function PaintCalendar({
   const back = stepTo(-1)
   const forward = stepTo(1)
 
-  const committing = useTouchGestures(box, {
-    paints: !readOnly,
-    onSwipe: (by) => {
-      const to = by > 0 ? forward : back
-      if (to !== null) setDate(to)
-    },
-  })
+  /**
+   * A step along the calendar, by an arrow or a swipe, turns it the way the
+   * poll list turns a page (lib/carousel.ts): the range being left goes out
+   * through one side as the next comes in through the other. Only a step:
+   * a jump (`Back to`, `reveal`) or a change of view just redraws.
+   */
+  const turning = useRef<{ snap: Snapshot; side: 1 | -1 } | null>(null)
+
+  function go(by: 1 | -1) {
+    const to = by > 0 ? forward : back
+    if (to === null) return
+    const el = box.current
+    if (el && !prefersReducedMotion()) {
+      const snap = snapshotOf([el], el.getBoundingClientRect())
+      // The copy carries the stylesheet greying this range's headings, which
+      // finds them by this calendar's id; renamed, it greys the copy alone
+      // and leaves the arriving range to its own.
+      const copy = snap.pieces[0].copy
+      const stale = `${calendarId}-leaving`
+      for (const node of copy.querySelectorAll('[data-paint-calendar]'))
+        node.setAttribute('data-paint-calendar', stale)
+      for (const sheet of copy.querySelectorAll('style'))
+        sheet.textContent = (sheet.textContent ?? '').replaceAll(calendarId, stale)
+      turning.current = { snap, side: by }
+    }
+    setDate(to)
+  }
+
+  useLayoutEffect(() => {
+    const turn = turning.current
+    turning.current = null
+    const el = box.current
+    if (!turn || !el) return
+    const rect = el.getBoundingClientRect()
+    const start = timelineNow()
+    // In the page beside the calendar, so it passes under the app's header.
+    pushOut(turn.snap, turn.side, rect.width, start, { after: el })
+    pushIn(el, rect, turn.side, rect.width, start)
+  }, [date])
+
+  const committing = useTouchGestures(box, { paints: !readOnly, onSwipe: go })
 
   /** The header's range label as a control: fill exactly what is on screen. */
   function fillVisible() {
@@ -691,7 +727,7 @@ export function PaintCalendar({
           <ScheduleHeader.Previous
             aria-label={`Previous ${showing}`}
             {...dead(back === null)}
-            onClick={() => back !== null && setDate(back)}
+            onClick={() => go(-1)}
           />
           {readOnly ? (
             <ScheduleHeader.Control miw={190} interactive={false} tabIndex={-1}>
@@ -711,7 +747,7 @@ export function PaintCalendar({
           <ScheduleHeader.Next
             aria-label={`Next ${showing}`}
             {...dead(forward === null)}
-            onClick={() => forward !== null && setDate(forward)}
+            onClick={() => go(1)}
           />
         </div>
 
