@@ -27,10 +27,18 @@ import { motionEase, motionMs } from './motion'
 
 /**
  * How far past the box a clip reaches up and down. The push is horizontal, so
- * only the sides are clipped; the top and bottom are left well clear so a
- * shadow or a focus ring is not shaved off on the way in.
+ * only the sides are clipped; the top and bottom are left clear so a shadow,
+ * a focus ring or the answer card's arrival ring (14px) is not shaved off on
+ * the way in.
+ *
+ * **Clear by a little, never by a lot.** Chrome runs a clip-path animation on
+ * the compositor and gives the piece a layer the size of its clip, so this
+ * reach is paid for in GPU memory on every piece of every turn. At 4000px a
+ * ballot of a dozen rows was a dozen layers 8000px tall, which a phone cannot
+ * hold: Android dropped the tiles and the whole screen flickered for the
+ * length of the slide.
  */
-const CLEAR = 4000
+const CLEAR = 24
 
 /** What was on screen, copied as it went, and the box it was drawn in. */
 export interface Snapshot {
