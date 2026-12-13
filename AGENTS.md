@@ -4578,6 +4578,8 @@ uuid cast. `isSampleId` is exported for that. An unknown `sample-` id gets
   strip's ticks go with them.
 - **Its last ballot leads to the finished copy**: `nextUnansweredKey` plus one
   step for the sample alone. A revision moves nobody.
-- **The sample is never subscribed to**; `PublicPoll` reads it once.
+- **The sample is never subscribed to**, so nothing reads ahead for it:
+  `PublicPoll` reads the question on screen, holds its neighbours itself,
+  and draws a held read before paint on a crossing, as `prefetched` is drawn.
 - **The home page's sample tiles open in this tab**; links off the site open a
   new tab.

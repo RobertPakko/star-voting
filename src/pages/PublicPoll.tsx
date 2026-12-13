@@ -216,6 +216,43 @@ export function PublicPoll({
     if (sample) void load()
   }, [sample, load])
 
+  /*
+   * Nothing reads ahead for the sample either: PollPage's read-ahead rides on
+   * each question's subscription, and the sample has none. So the sample
+   * holds its neighbours itself, read after each read of the question on
+   * screen, and a crossing draws the held read before paint, as `prefetched`
+   * is drawn. Without it the question read in the effect above, after the
+   * first frame had already painted its skeleton, which flashed mid-slide.
+   * A held read can be behind a vote cast since; the read above still runs
+   * on arrival and brings it up to date.
+   */
+  const sampleAhead = useRef(new Map<string, OpenRead>())
+  useEffect(() => {
+    if (!sample || !pollId || read?.pollId !== pollId) return
+    const order = [...questions]
+      .sort((a, b) => a.question_position - b.question_position)
+      .map((question) => question.id)
+    const at = order.indexOf(pollId)
+    if (at < 0) return
+    let cancelled = false
+    for (const id of [order[at - 1], order[at + 1]]) {
+      if (!id) continue
+      void readPollPage(id).then(async ({ page }) => {
+        if (cancelled || page?.kind !== 'open') return
+        await preloadCards(page)
+        if (!cancelled) sampleAhead.current.set(id, page)
+      })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [sample, pollId, read, questions])
+  useLayoutEffect(() => {
+    if (!sample || !pollId || loadedFor.current === pollId) return
+    const held = sampleAhead.current.get(pollId)
+    if (held) finishPage(pollId, held)
+  }, [sample, pollId, finishPage])
+
   useFirstQuestionOnResults(pollId, shell?.poll.group_id, shell?.results_available, questions)
 
   usePageTitle(!pollId || error ? 'Poll not found' : null)
