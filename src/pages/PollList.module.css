@@ -149,12 +149,11 @@
   }
 }
 
-/* The spinner in the list's row, while a list drawn from memory is read again.
- * Absolutely placed just left of the buttons, so it takes no room: nothing in
- * the row or under it moves when it comes or goes. */
-.spinner {
-  position: absolute;
-  right: calc(100% + var(--mantine-spacing-sm));
-  top: 50%;
-  transform: translateY(-50%);
+/* The spinner's place in the list's row, kept whether or not it is showing,
+ * so that the row has already made room for it; see `ListActions`. */
+.spinnerSlot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
 }

@@ -540,33 +540,15 @@ function ListActions({
   squeeze: Squeeze
   busy: boolean
 }) {
-  const pair = useRef<HTMLDivElement>(null)
-  // Whether the spinner has room beside the pair without covering the way home.
-  const [room, setRoom] = useState(true)
-  useLayoutEffect(() => {
-    if (!busy) return
-    const el = pair.current
-    const row = el?.parentElement
-    const before = el?.previousElementSibling
-    if (!el || !row || !(before instanceof HTMLElement)) return
-    const start = pairWrapped(row)
-      ? row.getBoundingClientRect().left
-      : before.getBoundingClientRect().right
-    setRoom(el.getBoundingClientRect().left - start >= SPINNER_ROOM)
-  }, [busy, squeeze, archived])
-
+  // The spinner's place is always kept, empty while there is nothing to read,
+  // so the row's measuring of what fits counts it and its coming and going
+  // moves nothing. As tall as the buttons beside it.
+  const size = squeeze >= 2 ? 34 : 36
   return (
-    <Group ref={pair} gap="sm" ml="auto" wrap="nowrap" pos="relative">
-      {/* Out of the flow, so its coming and going moves nothing, and left out
-          of the row's measuring of what fits. As tall as the buttons beside it. */}
-      {busy && room && (
-        <Loader
-          className={classes.spinner}
-          size={squeeze >= 2 ? 34 : 36}
-          aria-hidden
-          data-list-spinner
-        />
-      )}
+    <Group gap="sm" ml="auto" wrap="nowrap">
+      <Box w={36} h={size} className={classes.spinnerSlot} aria-hidden>
+        {busy && <Loader size={size} data-list-spinner />}
+      </Box>
       {archived &&
         (squeeze >= 1 ? (
           <ActionIcon
@@ -607,12 +589,6 @@ function pollOpening(): string | null {
   if (!match || !isPollParam(match[1])) return null
   return pollIdFromParam(match[1])
 }
-
-/**
- * Room the spinner needs beside the row's buttons: its own width (as tall as
- * the buttons, and as wide) and the row's gap either side.
- */
-const SPINNER_ROOM = 36 + 2 * 12
 
 /** A read that lands sooner than this shows no spinner at all. */
 const SPINNER_DELAY_MS = 300

@@ -1207,8 +1207,10 @@ arrival at the list draws it at once from the last read in this tab
 one from the top otherwise. Until the first read lands, a spinner sits left of
 the row's buttons (`useBusySpinner` in `PollList.tsx`), and the cards are
 `aria-busy`. It appears only if the read takes over 300ms, stays at least
-600ms, and is placed out of the flow, so its coming and going moves nothing;
-where it would cover *Back to homepage* (a narrow phone), it is not drawn.
+600ms. **Its place in the row is always kept**, so its coming and going moves
+nothing and the row gives up words for it (see [The home
+page](#the-home-page)) whether or not it is showing; on most phones that
+means *New poll* is down to its plus.
 Polls the read finds that the memory lacked slide in (`PollCards`), as a poll
 arriving by a live update does.
 
