@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { Divider, Rating, Text } from '@mantine/core'
+import { ActionIcon, Divider, Popover, Rating, Text } from '@mantine/core'
+import { InfoIcon } from '@phosphor-icons/react'
 import { useBallotOrder } from '../lib/ballotOrder'
 import {
   clearBallotDraft,
@@ -99,7 +100,30 @@ export function BallotCard({
       onCancel={onCancel}
     >
       <Text size="sm">
-        Rate each option from 0 to 5 stars. 5 is the highest preference while 0 is the lowest.
+        Rate each option from 0 to 5 stars. 5 is the highest preference while 0 is the lowest.{' '}
+        {/* Inline, so it follows the sentence wherever it wraps. A popover
+            rather than a tooltip, which a phone cannot open. */}
+        <Popover width={280} position="bottom-end" withArrow shadow="md">
+          <Popover.Target>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="sm"
+              radius="xl"
+              aria-label="How to vote"
+              style={{ display: 'inline-flex', verticalAlign: 'middle' }}
+            >
+              <InfoIcon size={16} aria-hidden />
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <Text size="sm">
+              If you're not sure how to vote, a good approach is to give your favorite option 5
+              stars, your least favorite option 0 stars, and then give the rest of the options a
+              rating in-between.
+            </Text>
+          </Popover.Dropdown>
+        </Popover>
       </Text>
       <Divider />
       {ballot.map((option) => (

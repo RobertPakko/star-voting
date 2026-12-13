@@ -30,7 +30,6 @@ import {
   RepeatIcon,
   ScalesIcon,
   UsersThreeIcon,
-  WarningIcon,
   type Icon,
 } from '@phosphor-icons/react'
 import { RoundCard } from '../components/RoundCard'
@@ -412,7 +411,6 @@ export function AllChoices() {
           tryIt={{ choice: 'consensus' }}
           tags={['Leximin']}
         >
-          <NotStrategyProof />
           <Text>
             Sometimes the best option is the one that nobody hates: a meeting time everyone can make
             or a dinner that no one is allergic to. <strong>Consensus option</strong> picks the
@@ -440,9 +438,7 @@ export function AllChoices() {
             {optionsOf(DINNER)
               .filter((option) => option !== consensus)
               .join(' and ')}{' '}
-            were each given 0 stars by someone. This also shows why this system is easy to game. A
-            voter can give every option except their favorite 0 stars to force the group into their
-            top choice; though hopefully no one would do that for a poll among friends.
+            were each given 0 stars by someone.
           </Text>
           <Text>
             If several options tie, then the next lowest rating given to each of the tied options is
@@ -563,7 +559,6 @@ export function AllChoices() {
           tryIt={{ choice: 'consensus_winners' }}
           tags={['Egalitarian Chamberlin–Courant']}
         >
-          <NotStrategyProof />
           <Text>
             Sometimes a group picks several options but each person only needs one: a few sessions
             of a training so everyone can make one or a group splitting up to do a few different
@@ -1221,19 +1216,6 @@ function exampleFor(tool: ChoiceKind) {
   if (tool === 'consensus') return pollPath(SAMPLE_RESULT_TIME_ID)
   if (tool === 'option') return pollPath(SAMPLE_RESULT_ID)
   return pollPath(sampleResultAs(tool))
-}
-
-/**
- * The warning on a choice a voter can do better under by scoring dishonestly,
- * which STAR's runoff guards against. `easily` where one ballot's extreme
- * scores can carry the result on their own.
- */
-function NotStrategyProof() {
-  return (
-    <Alert variant="light" color="orange" icon={<WarningIcon size={20} aria-hidden />}>
-      <Text size="sm">Warning: not resistant to strategic voting.</Text>
-    </Alert>
-  )
 }
 
 /** Something a choice needs from its poll beyond a list of options. */

@@ -1802,8 +1802,7 @@ is the page.
   (`badgeColor.algorithm`), visible while folded. Every section starts
   folded except the one `?section=` names, which the result's modals use;
   that one opens already expanded. Every section is a choice the app
-  counts; a choice a voter can game by scoring dishonestly carries a warning
-  that says so. Each ends on **See an example** (right-aligned), which
+  counts. Each ends on **See an example** (right-aligned), which
   opens the finished sample poll as though the question had asked for that
   choice (`exampleFor`): the calendar question for the consensus, since it
   did ask for the consensus time; the film question for the best option;
