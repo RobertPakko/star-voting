@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   Group,
+  Loader,
   Pagination,
   Stack,
   Text,
@@ -43,7 +44,13 @@ import {
   stillEntrances,
   type Flight,
 } from '../lib/headingFlight'
-import { PAGE_SIZE, readListSnapshot, writeListScroll, writeListSnapshot } from '../lib/listCache'
+import {
+  PAGE_SIZE,
+  readFirstPage,
+  readListSnapshot,
+  writeListScroll,
+  writeListSnapshot,
+} from '../lib/listCache'
 import { usePageTitle } from '../lib/pageTitle'
 import { announce } from '../lib/announce'
 
@@ -71,14 +78,25 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
       ? 'light'
       : 'dark'
   const userId = session?.user.id
-  // Returning to the list (the way back, or browser back) restores it as it
-  // was left; see lib/listCache.ts. Decided once, on mount.
+  // The list is drawn at once from what was last read, and read underneath;
+  // see lib/listCache.ts. A return (the way back, or browser back) restores
+  // it as it was left; any other arrival draws page one from the top.
+  // Decided once, on mount.
   const navigationType = useNavigationType()
-  const [kept] = useState(() =>
+  const [restored] = useState(() =>
     !viewingRemoved && (peekFlight('list')?.deliberate || navigationType === 'POP')
       ? readListSnapshot(userId)
       : null,
   )
+  const [kept] = useState(() => {
+    if (restored || viewingRemoved) return restored
+    const first = readFirstPage(userId)
+    return first && { ...first, page: 1 }
+  })
+  // Until the first read lands, the rows on screen are a memory; the row's
+  // spinner says so (see `useBusySpinner`).
+  const [refreshing, setRefreshing] = useState(!!kept)
+  const showSpinner = useBusySpinner(refreshing)
   const returning = useRef<Flight | null>(null)
   const [polls, setPolls] = useState<PollListItem[] | null>(kept?.polls ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -120,6 +138,8 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
     })
     if (rpcError) {
       if (!loaded.current) setError(rpcError.message)
+      // The kept rows stand; the spinner should not go on promising otherwise.
+      setRefreshing(false)
       return false
     }
     loaded.current = true
@@ -153,6 +173,7 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
       removedTotal = typeof counted === 'number' ? counted : 0
     }
     setRemovedCount(removedTotal)
+    setRefreshing(false)
     fetched.current = `${removed}:${landed}`
     if (!removed && owner.current)
       writeListSnapshot({
@@ -169,8 +190,8 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
   // card, before first paint. The browser's back button launches the flight
   // as the poll page unmounts, which is why it is looked for here.
   useLayoutEffect(() => {
-    if (!kept) return
-    window.scrollTo(0, kept.scrollY)
+    if (!restored) return
+    window.scrollTo(0, restored.scrollY)
     const flight = (returning.current ??= returnFlight(navigationType))
     if (!flight) return
     landFlight(flight)
@@ -260,10 +281,10 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
 
   if (!polls) return <PollListSkeleton />
 
-  // Kept rows fade in without the rise: the returning flight measures its
+  // Restored rows fade in without the rise: the returning flight measures its
   // card on mount, and a rising list would make it land low.
   return (
-    <Reveal rise={!kept}>
+    <Reveal rise={!restored}>
       {viewingRemoved && (
         <Box maw={720} mx="auto">
           <BackToList />
@@ -280,7 +301,7 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
             Archived polls
           </Title>
         ) : (
-          <ListRow archived={removedCount > 0} />
+          <ListRow archived={removedCount > 0} busy={showSpinner} />
         )}
 
         {anonymous && !viewingRemoved && (
@@ -313,7 +334,7 @@ function PollListView({ viewingRemoved }: { viewingRemoved: boolean }) {
           </Text>
         )}
 
-        <PollCards key={`${rowsOf.removed}:${rowsOf.page}`} turn={rowsOf}>
+        <PollCards key={`${rowsOf.removed}:${rowsOf.page}`} turn={rowsOf} busy={refreshing}>
           {polls.map((poll) => {
             const moving = pending.has(poll.id)
             // Also handed to the poll page, which draws it before its read.
@@ -462,7 +483,7 @@ const settled: Record<'archived' | 'plain', Squeeze> = { archived: 0, plain: 0 }
  * smaller text than the row draws and reads as fitting when it does not. If
  * not even the boxes fit, the pair drops below and keeps to the right.
  */
-function ListRow({ archived }: { archived: boolean }) {
+function ListRow({ archived, busy }: { archived: boolean; busy: boolean }) {
   const row = useRef<HTMLDivElement>(null)
   const [squeeze, setSqueeze] = useState<Squeeze>(() => settled[archived ? 'archived' : 'plain'])
 
@@ -497,7 +518,7 @@ function ListRow({ archived }: { archived: boolean }) {
         <Title order={1}>Your polls</Title>
       </VisuallyHidden>
       <BackToHome mb={0} />
-      <ListActions archived={archived} squeeze={squeeze} />
+      <ListActions archived={archived} squeeze={squeeze} busy={busy} />
     </Group>
   )
 }
@@ -510,9 +531,42 @@ function pairWrapped(row: HTMLElement | null): boolean {
   return pair.offsetTop - before.offsetTop >= before.offsetHeight
 }
 
-function ListActions({ archived, squeeze }: { archived: boolean; squeeze: Squeeze }) {
+function ListActions({
+  archived,
+  squeeze,
+  busy,
+}: {
+  archived: boolean
+  squeeze: Squeeze
+  busy: boolean
+}) {
+  const pair = useRef<HTMLDivElement>(null)
+  // Whether the spinner has room beside the pair without covering the way home.
+  const [room, setRoom] = useState(true)
+  useLayoutEffect(() => {
+    if (!busy) return
+    const el = pair.current
+    const row = el?.parentElement
+    const before = el?.previousElementSibling
+    if (!el || !row || !(before instanceof HTMLElement)) return
+    const start = pairWrapped(row)
+      ? row.getBoundingClientRect().left
+      : before.getBoundingClientRect().right
+    setRoom(el.getBoundingClientRect().left - start >= SPINNER_ROOM)
+  }, [busy, squeeze, archived])
+
   return (
-    <Group gap="sm" ml="auto" wrap="nowrap">
+    <Group ref={pair} gap="sm" ml="auto" wrap="nowrap" pos="relative">
+      {/* Out of the flow, so its coming and going moves nothing, and left out
+          of the row's measuring of what fits. As tall as the buttons beside it. */}
+      {busy && room && (
+        <Loader
+          className={classes.spinner}
+          size={squeeze >= 2 ? 34 : 36}
+          aria-hidden
+          data-list-spinner
+        />
+      )}
       {archived &&
         (squeeze >= 1 ? (
           <ActionIcon
@@ -552,4 +606,41 @@ function pollOpening(): string | null {
   const match = /^#\/([^/?]+)/.exec(window.location.hash)
   if (!match || !isPollParam(match[1])) return null
   return pollIdFromParam(match[1])
+}
+
+/**
+ * Room the spinner needs beside the row's buttons: its own width (as tall as
+ * the buttons, and as wide) and the row's gap either side.
+ */
+const SPINNER_ROOM = 36 + 2 * 12
+
+/** A read that lands sooner than this shows no spinner at all. */
+const SPINNER_DELAY_MS = 300
+
+/** A spinner once shown stays this long, so it never blinks. */
+const SPINNER_MIN_MS = 600
+
+/**
+ * Whether to show the list's spinner while `busy`: not for a read that lands
+ * within `SPINNER_DELAY_MS`, which on an ordinary connection is every read,
+ * and once shown for at least `SPINNER_MIN_MS`.
+ */
+function useBusySpinner(busy: boolean): boolean {
+  const [shown, setShown] = useState(false)
+  const since = useRef(0)
+  useEffect(() => {
+    if (busy && !shown) {
+      const timer = setTimeout(() => {
+        since.current = performance.now()
+        setShown(true)
+      }, SPINNER_DELAY_MS)
+      return () => clearTimeout(timer)
+    }
+    if (!busy && shown) {
+      const rest = SPINNER_MIN_MS - (performance.now() - since.current)
+      const timer = setTimeout(() => setShown(false), Math.max(0, rest))
+      return () => clearTimeout(timer)
+    }
+  }, [busy, shown])
+  return shown
 }

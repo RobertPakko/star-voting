@@ -593,7 +593,8 @@ round trip. A subscription arriving reads unconditionally, because Realtime
 replays nothing sent while the socket was down.
 
 **There is no live indicator and no connection notice**, and no polling
-fallback. A slow-to-join socket would trip a notice on ordinary page loads,
+fallback. (The poll list's spinner is not one: it covers only the first read
+under a list drawn from memory; see [Waiting](#waiting).) A slow-to-join socket would trip a notice on ordinary page loads,
 and the cost of a stalled socket is only a page catching up late; refreshing
 is the fallback.
 
@@ -1198,7 +1199,18 @@ its own rules. Two lessons behind them:
 - **A shape that guesses at nothing should not exist.** A skeleton survives
   only if something is still reachable holding nothing.
 
-The app's boot, before the session is known, is the one spinner.
+The app's boot, before the session is known, is the one full-page spinner.
+
+**The poll list is drawn from memory, and says so while it checks.** Any
+arrival at the list draws it at once from the last read in this tab
+([`lib/listCache.ts`](src/lib/listCache.ts)): as it was left on a return, page
+one from the top otherwise. Until the first read lands, a spinner sits left of
+the row's buttons (`useBusySpinner` in `PollList.tsx`), and the cards are
+`aria-busy`. It appears only if the read takes over 300ms, stays at least
+600ms, and is placed out of the flow, so its coming and going moves nothing;
+where it would cover *Back to homepage* (a narrow phone), it is not drawn.
+Polls the read finds that the memory lacked slide in (`PollCards`), as a poll
+arriving by a live update does.
 
 **One wait, one shape.** **A read is not drawn until the code for the cards
 it will draw is in** (`preloadCards` in
@@ -1360,8 +1372,9 @@ returning flight only from its own way back or the back button
 (`returnFlight`), not from the wordmark.
 
 **The list comes back as it was left** ([`lib/listCache.ts`](src/lib/listCache.ts)):
-same page, same rows, same scroll, so the heading has a card to land on. Only
-a return draws from it; the list still subscribes and reads as usual. **A poll
+same page, same rows, same scroll, so the heading has a card to land on. Other
+arrivals draw page one from it (see [Waiting](#waiting)); either way the list
+still subscribes and reads as usual. **A poll
 page reads the first page of the list in the background** when nothing is kept
 or the kept first page lacks this poll (`keepListFor`) — a poll just made, a
 poll reached by its link, a tab reloaded — so the way back from those flies

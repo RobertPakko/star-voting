@@ -43,7 +43,10 @@ let left: (Snapshot & ListPage & { at: number }) | null = null
  * from where it was to where it is (FLIP: measured at every commit, and
  * animated back from the difference), a card that has arrived fades in where
  * it lands, and a card that has gone fades out where it stood, so the gap
- * closes rather than snapping shut. Measured against the document, so the
+ * closes rather than snapping shut. That covers a poll arriving under the
+ * reader by a live update (an invitation, say) and the read that follows a
+ * list drawn from memory (lib/listCache.ts) finding polls made since. Measured
+ * against the document, so the
  * reader scrolling between two commits is not mistaken for every card moving.
  *
  * The card that fades out is a copy taken while it was dimmed on its way off
@@ -52,7 +55,16 @@ let left: (Snapshot & ListPage & { at: number }) | null = null
  * being pressed here — deleted, or removed on another device — has no copy
  * and simply goes, while the cards under it close up.
  */
-export function PollCards({ turn, children }: { turn: ListPage; children: ReactNode }) {
+export function PollCards({
+  turn,
+  busy,
+  children,
+}: {
+  turn: ListPage
+  /** Drawn from memory and being read again (the row's spinner says so to the eye). */
+  busy?: boolean
+  children: ReactNode
+}) {
   const root = useRef<HTMLDivElement>(null)
   const positions = useRef(new Map<string, { top: number; left: number }>())
   const ghosts = useRef(new Map<string, { copy: HTMLElement; rect: DOMRect }>())
@@ -168,7 +180,7 @@ export function PollCards({ turn, children }: { turn: ListPage; children: ReactN
   })
 
   return (
-    <Stack ref={root} gap="md">
+    <Stack ref={root} gap="md" aria-busy={busy || undefined}>
       {children}
     </Stack>
   )

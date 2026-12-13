@@ -5,34 +5,40 @@ import type { PollListItem } from './types'
 export const PAGE_SIZE = 10
 
 /**
- * The poll list as it was last drawn, kept for the walk back to it.
+ * The poll list as it was last drawn, so that it is drawn at once rather than
+ * as a skeleton.
  *
- * Going back from a poll to the list used to be a fresh page: a skeleton, a
- * subscription, a read, and the reader at the top of a list they had been
- * halfway down. So the list leaves itself here — the page it was on, its rows,
- * and how far it was scrolled — and a return to it draws from this at once,
- * where it was, with the heading of the poll being left flying back onto its
- * card (lib/headingFlight.ts). The list still subscribes and reads exactly as it
- * always has, and that read replaces these rows within moments; what is kept
- * here only has to be right for the first frame, and a list is a live page
- * anyway, so it is never trusted for longer than that.
+ * **A return draws it as it was left** — the page it was on, its rows, and how
+ * far it was scrolled — with the heading of the poll being left flying back
+ * onto its card (lib/headingFlight.ts). A return is the page's own back
+ * control, or the browser's back button.
  *
- * **Only a return uses it**: the page's own back control, or the browser's
- * back button. Arriving any other way — the wordmark, a freshly created poll —
- * is somebody asking for the list as it is now, and a list drawn from memory
- * for a moment and then corrected under them is a list that jumps.
+ * **Any other arrival draws page one** as it was last read, from the top,
+ * which is what somebody asking for the list from elsewhere expects. So page
+ * one is kept here too (`first`) while the reader is on another page.
+ *
+ * Either way it is a first frame, not an answer: the list still subscribes and
+ * reads exactly as it always has, says so while it does (the spinner in its
+ * row), and that read replaces these rows within moments, any poll that has
+ * arrived since sliding in (PollCards). A list is a live page anyway, so what
+ * is kept here is never trusted for longer than that.
  *
  * In memory, and so for the life of the tab: nothing about another reader's
  * list may outlive the session that read it, which is also why it is filed
  * against the account.
  */
-type ListSnapshot = {
-  userId: string
+type ListRows = {
   polls: PollListItem[]
   total: number
   removedCount: number
+}
+
+type ListSnapshot = ListRows & {
+  userId: string
   page: number
   scrollY: number
+  /** Page one, when `page` is another. */
+  first: ListRows | null
 }
 
 let snapshot: ListSnapshot | null = null
@@ -41,8 +47,22 @@ export function readListSnapshot(userId: string | undefined): ListSnapshot | nul
   return userId && snapshot?.userId === userId ? snapshot : null
 }
 
-export function writeListSnapshot(next: Omit<ListSnapshot, 'scrollY'>) {
-  snapshot = { ...next, scrollY: snapshot?.userId === next.userId ? snapshot.scrollY : 0 }
+/** Page one as it was last read, for an arrival that is not a return. */
+export function readFirstPage(userId: string | undefined): ListRows | null {
+  const held = readListSnapshot(userId)
+  if (!held) return null
+  if (held.page !== 1) return held.first
+  const { polls, total, removedCount } = held
+  return { polls, total, removedCount }
+}
+
+export function writeListSnapshot(next: Omit<ListSnapshot, 'scrollY' | 'first'>) {
+  const same = snapshot?.userId === next.userId
+  snapshot = {
+    ...next,
+    scrollY: same ? snapshot!.scrollY : 0,
+    first: next.page === 1 ? null : same ? readFirstPage(next.userId) : null,
+  }
 }
 
 /**
@@ -71,6 +91,7 @@ export async function keepListFor(userId: string, pollId: string) {
     removedCount: rows[0].removed_count,
     page: 1,
     scrollY: 0,
+    first: null,
   }
 }
 

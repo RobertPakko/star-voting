@@ -148,3 +148,13 @@
     background-color: var(--pager-hover);
   }
 }
+
+/* The spinner in the list's row, while a list drawn from memory is read again.
+ * Absolutely placed just left of the buttons, so it takes no room: nothing in
+ * the row or under it moves when it comes or goes. */
+.spinner {
+  position: absolute;
+  right: calc(100% + var(--mantine-spacing-sm));
+  top: 50%;
+  transform: translateY(-50%);
+}
