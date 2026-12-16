@@ -58,7 +58,7 @@ end $$;
 
 
 -- Who may receive live updates, and that nobody but the database may send
--- them (0085). A policy on realtime.messages is outside the public schema,
+-- them (0085), the home page's poll count among them (0128). A policy on realtime.messages is outside the public schema,
 -- which the squash does not dump, so it is restated here. Idempotent: dropped
 -- by name first.
 DROP POLICY IF EXISTS "live updates are received, never sent" ON "realtime"."messages";
@@ -68,6 +68,16 @@ CREATE POLICY "live updates are received, never sent" ON "realtime"."messages"
     "realtime"."messages"."extension" = 'broadcast'
     AND (
       "realtime"."topic"() LIKE 'poll:%'
+      OR "realtime"."topic"() = 'poll-count'
       OR "realtime"."topic"() = 'user:' || (SELECT "auth"."uid"())::text
     )
   );
+
+
+-- The home page's running total of polls made (0128). The table is schema
+-- and survives a squash; its one row is data and does not. On a database
+-- that already has the row this does nothing, so the live count is never
+-- reset; on a fresh one it starts from the polls there are.
+INSERT INTO "public"."poll_stats" ("polls_created")
+  SELECT count(*) FROM "public"."polls" WHERE "question_position" IS NULL OR "question_position" = 1
+ON CONFLICT ("id") DO NOTHING;
