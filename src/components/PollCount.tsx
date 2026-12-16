@@ -20,7 +20,7 @@ function remembered(): number | null {
 }
 
 /**
- * The home page's "Used for N polls and counting". N is `poll_count()`, a
+ * The home page's subtitle: "Used for N polls and counting". N is `poll_count()`, a
  * running total the database only ever raises (polls are purged, the count
  * is not), and it rolls over like the poll pages' count badge whenever a poll
  * is made while the page is open.
@@ -28,7 +28,7 @@ function remembered(): number | null {
  * The line is drawn at once from the last count this browser saw, so the read
  * landing moves nothing but the number. A browser that has never seen one
  * holds the line's place, invisible, until the read lands; one whose read
- * fails says what the site is instead.
+ * fails finishes the heading another way ("using STAR and other tools").
  */
 export function PollCount() {
   const [count, setCount] = useState(remembered)
@@ -52,8 +52,8 @@ export function PollCount() {
 
   if (count === null && failed)
     return (
-      <Text ta="center">
-        ChoiceLab is a free app featuring a wide catalog of decision-making tools.
+      <Text size="xl" c="dimmed">
+        using STAR and other tools
       </Text>
     )
 
@@ -62,12 +62,13 @@ export function PollCount() {
   return (
     <Text
       component="div"
-      ta="center"
+      size="xl"
+      c="dimmed"
       style={count === null ? { visibility: 'hidden' } : undefined}
       aria-hidden={count === null || undefined}
     >
-      Used for <RollingBadge label={shown.toLocaleString()} /> {shown === 1 ? 'poll' : 'polls'} and
-      counting
+      Used for <RollingBadge label={shown.toLocaleString()} size="lg" />{' '}
+      {shown === 1 ? 'poll' : 'polls'} and counting
     </Text>
   )
 }

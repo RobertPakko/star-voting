@@ -71,14 +71,10 @@ export function Home() {
         <Title order={1} size="h2">
           Better group decisions
         </Title>
-        <Text size="xl" c="dimmed">
-          using STAR and other tools
-        </Text>
+        <PollCount />
       </Stack>
 
       <StarLoop />
-
-      <PollCount />
 
       <SimpleGrid cols={2} spacing="sm" verticalSpacing="sm">
         <Tile to="/intro" icon={PlayCircleIcon} color="violet" title="Watch intro" />

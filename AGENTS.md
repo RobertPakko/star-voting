@@ -1752,16 +1752,15 @@ account. About fifteen minutes a shape at 60fps (`--fps 30` halves it).
 ## The home page
 
 `/` is the front door for everybody, signed in or not: **Better group
-decisions** over *using STAR voting*, a ballot being scored, how many polls
-it has been used for, and
-fourteen tiles in pairs — the intro and a new poll, signing in (or out) and the
+decisions** over how many polls it has been used for, a ballot being scored,
+and fourteen tiles in pairs — the intro and a new poll, signing in (or out) and the
 reader's polls, the sample poll and its result, all choices and the poll variants,
 what STAR is and why use it, installing the app (the code, once it is installed) and the features, contact
 and donate. [`pages/Home.tsx`](src/pages/Home.tsx)
 is the page.
 
-- **"Used for N polls and counting"** ([`PollCount`](src/components/PollCount.tsx)):
-  N is `poll_count()`, a running total in `poll_stats` that a trigger on
+- **"Used for N polls and counting"** ([`PollCount`](src/components/PollCount.tsx))
+  is the heading's subtitle. N is `poll_count()`, a running total in `poll_stats` that a trigger on
   `polls` raises once per poll made (a group once) and nothing lowers, since
   polls are purged and deleted and "and counting" promises it never goes
   down. It started from the polls alive when it was added; its row is
@@ -1769,8 +1768,8 @@ is the page.
   row. Each poll made tells the `poll-count` topic, and the number is the
   count badge's `RollingBadge`, so it rolls over as one is made. The line is
   drawn from the last count this browser saw (`star-voting:poll-count`), held
-  invisible on a first visit until the read lands, and falls back to a plain
-  sentence if the read fails. `73_poll_count` covers the counting.
+  invisible on a first visit until the read lands, and falls back to *using
+  STAR and other tools* if the read fails. `73_poll_count` covers the counting.
 - **It is the one page that links to the others.** The header's wordmark goes
   here; the header's right-hand group holds only settings (install, the gear's
   switches, the theme), and the gear menu holds no pages. Signing in and out is

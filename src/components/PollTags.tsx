@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Badge, Group } from '@mantine/core'
+import { Badge, Group, type MantineSize } from '@mantine/core'
 import { badgeColor, countBadge } from '../lib/badgeColors'
 import type { PollMode } from '../lib/types'
 import classes from './PollTags.module.css'
@@ -65,11 +65,12 @@ export function PollTags({
  * touches it -- a time poll's summary of the times it is collecting, for one.
  * See PollTags.module.css.
  */
-export function RollingBadge({ label }: { label: string }) {
+export function RollingBadge({ label, size }: { label: string; size?: MantineSize }) {
   const { changes, was, settled } = useChangeCount(label)
   return (
     <Badge
       {...countBadge}
+      size={size}
       // Remounted per change so the highlight animation restarts.
       key={changes}
       className={changes > 0 ? classes.bumped : undefined}
