@@ -3,7 +3,6 @@ import { Anchor, Button, Card, Group, Progress, Skeleton, Stack, Text, Title } f
 import { HeartIcon } from '@phosphor-icons/react'
 import { countsRaised, donateUrl, fetchRaised, type Raised } from '../lib/donate'
 import { usePageTitle } from '../lib/pageTitle'
-import { Signature } from '../components/Signature'
 
 /**
  * The /donate route: the site costs nothing to use, and this is where its
@@ -24,16 +23,10 @@ export function Donate() {
       <Title order={1}>Donate</Title>
 
       <Text>
-        ChoiceLab is free to use, with no ads and no subscriptions, and I’m happy to cover the costs
-        of running it out of my own pocket.
+        ChoiceLab is free to use, with no ads or subscriptions, and I’m happy to cover the costs of
+        running it. If you want to donate, you could consider making a tax-deductible donation to my
+        fundraiser for Khan Academy.
       </Text>
-      <Text>
-        If it’s helped your group make a decision, it would mean a lot if you would consider making
-        a tax-deductible donation to my fundraiser. I chose Khan Academy because it’s made a huge
-        difference in my life and I want to give it the support it needs to help future generations.
-        Everything given through the button below is counted here.
-      </Text>
-      <Signature />
 
       <Card withBorder>
         <Stack gap="md">

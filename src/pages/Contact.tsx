@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Anchor, Button, Card, Group, Stack, Text, TextInput, Textarea, Title } from '@mantine/core'
 import { CheckIcon, PaperPlaneRightIcon, PlusIcon } from '@phosphor-icons/react'
-import { Signature } from '../components/Signature'
 import { announce } from '../lib/announce'
 import { useAuth } from '../lib/auth'
 import { CONTACT_EMAIL_MAX, CONTACT_MESSAGE_MAX, tooLong } from '../lib/limits'
@@ -10,6 +9,9 @@ import { supabase } from '../lib/supabase'
 
 /** GitHub's form for a new issue on this repository. */
 const NEW_ISSUE = 'https://github.com/RobertPakko/star-voting/issues/new'
+
+/** Where to write directly, for a reader who would rather use their own mail. */
+const OWNER_EMAIL = 'RobertPakko@gmail.com'
 
 /** The shape `send_contact_message` asks of an address, and `invited_voters`. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -83,14 +85,17 @@ export function Contact() {
       <Title order={1}>Contact</Title>
 
       <Text>
-        Bugs? Feature requests? UI issues? Contact me using the form below and I&rsquo;ll get back
-        to you, or{' '}
+        Feel free to let me know if you have any feedback or encounter any issues with ChoiceLab.
+        You can use the form below,{' '}
         <Anchor href={NEW_ISSUE} target="_blank" rel="noopener noreferrer" inherit>
           file an issue on GitHub
-        </Anchor>{' '}
-        directly.
+        </Anchor>
+        , or send me an email at{' '}
+        <Anchor href={`mailto:${OWNER_EMAIL}`} inherit>
+          {OWNER_EMAIL}
+        </Anchor>
+        .
       </Text>
-      <Signature />
 
       <Card withBorder>
         {sent ? (

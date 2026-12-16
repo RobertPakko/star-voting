@@ -41,8 +41,8 @@ function contentSecurityPolicy(supabaseUrl: string | undefined): Plugin {
           // Mantine styles through `style` attributes and a <style> of its
           // own, neither of which can be named by a hash.
           "style-src 'self' 'unsafe-inline'",
-          // data: and blob: for the QR code, and for small images and the
-          // signature's font, which the build inlines.
+          // data: and blob: for the QR code, and for small images and fonts,
+          // which the build inlines.
           "img-src 'self' data: blob:",
           "font-src 'self' data:",
           "media-src 'self'",

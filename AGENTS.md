@@ -1504,8 +1504,7 @@ What it allows, and what each allowance is for:
   and `partners.every.org` (the donate page's count). **A new API the browser
   calls must be added here**, or it fails only in the build.
 - **Images and fonts** from this origin, `data:` and (images) `blob:`: the
-  QR code, and small files the build inlines, the signature's font among
-  them.
+  QR code, and small files the build inlines.
 - **Video, workers and the manifest** from this origin only; no plugins, no
   `<base>` elsewhere, no form posting off the site.
 
@@ -1882,12 +1881,6 @@ locally and drawn as a rounded tile because it is opaque white. Changing the
 charity means changing that file, the page's name and description, and
 `EVERY_ORG`.
 
-**The signature** under the note is Caveat, cut to the five characters of
-"— Rob" (three kilobytes, in `src/assets/fonts/` with its licence) and loaded
-only by the `Signature` component the donate and contact pages share. Any
-other character falls back to a system cursive; `Signature.module.css` says
-how to recut it.
-
 **The tax note was checked; check it again before changing it.** From 2026 a
 US taxpayer who does not itemize can deduct up to $1,000 of *cash* gifts to
 charity ($2,000 jointly), excluding gifts to donor-advised funds. Every.org is
@@ -1899,8 +1892,8 @@ Every.org's terms or the rule change, this note becomes untrue.
 
 ## The contact page
 
-`#/contact` is a reply address and a message, under a signed note, with a
-link to GitHub's new-issue form. Public, reached from the home page.
+`#/contact` is a reply address and a message, under a note linking GitHub's
+new-issue form and the owner's address. Public, reached from the home page.
 
 **A message is a row and an email, and nothing in the app reads it back.**
 `send_contact_message` emails it to the owner (`send_contact_email`, with the

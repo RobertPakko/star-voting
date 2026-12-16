@@ -731,15 +731,6 @@ function FieldShape({ label, children }: { label: number; children: ReactNode })
   )
 }
 
-/** The Caveat signature on the donate and contact pages: a taller line than any in `text`. */
-function SignatureShape() {
-  return (
-    <Box h={34} style={{ display: 'flex', alignItems: 'center' }}>
-      <Skeleton height={20} width={72} radius="sm" />
-    </Box>
-  )
-}
-
 /** The pages in Learn.tsx: a title, a paragraph, and the first of their cards (each has five or more). */
 export function LearnSkeleton() {
   return (
@@ -923,17 +914,11 @@ export function DonateSkeleton() {
     <Loading>
       <Stack maw={720} mx="auto" gap="md">
         <Bar kind="page" width={160} />
-        {[
-          ['100%', '30%'],
-          ['100%', '100%', '100%', '60%'],
-        ].map((lines, i) => (
-          <Stack key={i} gap={0}>
-            {lines.map((w, j) => (
-              <Bar key={j} kind="name" width={w} />
-            ))}
-          </Stack>
-        ))}
-        <SignatureShape />
+        <Stack gap={0}>
+          {['100%', '100%', '30%'].map((w, i) => (
+            <Bar key={i} kind="name" width={w} />
+          ))}
+        </Stack>
         <Card withBorder>
           <Stack gap="md">
             <Group gap="sm" wrap="nowrap">
@@ -966,10 +951,10 @@ export function ContactSkeleton() {
       <Stack maw={720} mx="auto" gap="md">
         <Bar kind="page" width={140} />
         <Stack gap={0}>
-          <Bar kind="name" width="100%" />
-          <Bar kind="name" width="40%" />
+          {['100%', '100%', '50%'].map((w, i) => (
+            <Bar key={i} kind="name" width={w} />
+          ))}
         </Stack>
-        <SignatureShape />
         <Card withBorder>
           <Stack gap="md">
             <FieldShape label={150}>
