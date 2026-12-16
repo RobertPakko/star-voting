@@ -725,6 +725,7 @@ export type Database = {
       poll_ballot_scores: { Args: { p_poll_id: string }; Returns: Json }
       poll_ballots: { Args: { p_poll_id: string }; Returns: Json }
       poll_confirmed_count: { Args: { p_poll_id: string }; Returns: number }
+      poll_count: { Args: never; Returns: number }
       poll_email_audience: {
         Args: {
           p_actor: string

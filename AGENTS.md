@@ -30,7 +30,7 @@ src/components/  poll UI pieces: the ballots (BallotFrame, BallotCard, TimeBallo
                  weighted question lists on the create form (CarriedVoters), the poll heading and its tags,
                  notifications (NotificationSwitches, PushSwitch, Banners), motion helpers (Reveal,
                  SmoothHeight, PollCards), the ways back (BackToHome, BackToList), the home page's
-                 ballot loop (StarLoop), ErrorBoundary, Announcer, and the intro film under intro/
+                 ballot loop and poll count (StarLoop, PollCount), ErrorBoundary, Announcer, and the intro film under intro/
 src/lib/         the supabase client and auth context, the one read that opens a poll (pollPage.ts),
                  poll id spelling (pollId.ts), live updates (useLiveStream.ts, readLedger.ts),
                  time-poll arithmetic (schedule.ts, timezones.ts), drafts, limits, push, motion,
@@ -146,7 +146,8 @@ docs](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-gith
    with `main` as the production branch. Migrations are then applied for you —
    see [Database migrations](#database-migrations). The `anon` role's access
    is granted entirely by the migrations, and is limited to the `open_poll_*`
-   functions, `poll_page` and `send_contact_message` — it has no table grants.
+   functions, `poll_page`, `poll_count` and `send_contact_message` — it has no
+   table grants.
 3. Under **Project Settings → API**, copy the Project URL and `anon` key.
 4. The **Email** provider is on by default. Two settings under it are not:
    - **Authentication → Email Templates → Magic Link**: replace the stock
@@ -444,7 +445,9 @@ there). Every test runs at a desktop size and a phone size.
 
 **It needs no database.** The Supabase address it is built with is a closed
 port, and `e2e/fixtures.ts` fails any test whose page asks it anything, logs
-an error, or throws. What it can reach: the home page, the sign-in screen, the
+an error, or throws — except the home page's `poll_count`, which it answers,
+and Realtime, which it stands in for (every channel joined, and `realtime`
+to broadcast on a topic). What it can reach: the home page, the sign-in screen, the
 four explainer pages, the install guide, the intro, and the sample poll — which is
 answered from a file and covers `PublicPoll`, both ballots, the question
 strip, auto-advance, changing a vote and the results. **Not covered:**
@@ -542,8 +545,9 @@ for the same reason. The policy lives outside `public`, which a squash does not
 dump, so it is restated in [`after-squash.sql`](supabase/after-squash.sql);
 `46_live_updates_are_received_not_sent` checks the flag and the policies.
 
-There are two topics: `poll:<id>`, for every page watching one poll; and
-`user:<id>`, for one person's poll list — every change to every poll on it
+There are three topics: `poll:<id>`, for every page watching one poll;
+`poll-count`, for the home page's total (see [The home page](#the-home-page));
+and `user:<id>`, for one person's poll list — every change to every poll on it
 (made, invited to, or answered through a link). The list subscribes to its
 reader rather than its rows because `user:<id>` is known from the session
 before anything is read, so the list costs one request rather than read,
@@ -1749,13 +1753,25 @@ account. About fifteen minutes a shape at 60fps (`--fps 30` halves it).
 ## The home page
 
 `/` is the front door for everybody, signed in or not: **Better group
-decisions** over *using STAR voting*, a ballot being scored, one sentence, and
+decisions** over *using STAR voting*, a ballot being scored, how many polls
+it has been used for, and
 fourteen tiles in pairs — the intro and a new poll, signing in (or out) and the
 reader's polls, the sample poll and its result, all choices and the poll variants,
 what STAR is and why use it, installing the app (the code, once it is installed) and the features, contact
 and donate. [`pages/Home.tsx`](src/pages/Home.tsx)
 is the page.
 
+- **"Used for N polls and counting"** ([`PollCount`](src/components/PollCount.tsx)):
+  N is `poll_count()`, a running total in `poll_stats` that a trigger on
+  `polls` raises once per poll made (a group once) and nothing lowers, since
+  polls are purged and deleted and "and counting" promises it never goes
+  down. It started from the polls alive when it was added; its row is
+  restated in `after-squash.sql`, since a squash keeps the table and not the
+  row. Each poll made tells the `poll-count` topic, and the number is the
+  count badge's `RollingBadge`, so it rolls over as one is made. The line is
+  drawn from the last count this browser saw (`star-voting:poll-count`), held
+  invisible on a first visit until the read lands, and falls back to a plain
+  sentence if the read fails. `73_poll_count` covers the counting.
 - **It is the one page that links to the others.** The header's wordmark goes
   here; the header's right-hand group holds only settings (install, the gear's
   switches, the theme), and the gear menu holds no pages. Signing in and out is

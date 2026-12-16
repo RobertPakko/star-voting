@@ -48,7 +48,10 @@ const noop = () => {}
  * See "Live updates" in AGENTS.md and readLedger.ts.
  */
 export function useLiveStream(
-  /** `poll:<id>` or `user:<id>`; null for a page with nothing to watch (the sample). */
+  /**
+   * `poll:<id>`, `user:<id>` or `poll-count` (the home page's total); null for
+   * a page with nothing to watch (the sample).
+   */
   topic: string | null,
   /** Re-read the page. Return `false` if the read failed and is worth retrying. */
   onChange: () => boolean | void | Promise<boolean | void>,

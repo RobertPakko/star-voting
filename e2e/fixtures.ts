@@ -1,18 +1,68 @@
-import { test as base, expect, type Locator, type Page } from '@playwright/test'
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+  type WebSocketRoute,
+} from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+
+/** How many polls the home page is told have been made, unless a test says otherwise. */
+export const POLL_COUNT = 1234
+
+/**
+ * Stands in for Supabase Realtime: every channel the page joins is joined,
+ * every push answered, and `broadcast` sends a message on a topic as the
+ * database would. Phoenix's text frames are `[join_ref, ref, topic, event,
+ * payload]`.
+ */
+export interface Realtime {
+  broadcast: (topic: string, event: string) => void
+}
+
+/** Each page's open sockets, for `realtime` to send on. */
+const sockets = new WeakMap<Page, Set<WebSocketRoute>>()
 
 /**
  * What every test here shares: a page that fails the test when it reaches for
  * the database or logs an error, and an accessibility check.
  */
-export const test = base.extend<{ page: Page }>({
+export const test = base.extend<{ page: Page; realtime: Realtime }>({
+  realtime: async ({ page }, use) => {
+    await use({
+      broadcast: (topic, event) => {
+        const message = { type: 'broadcast', event, payload: {} }
+        for (const ws of sockets.get(page) ?? [])
+          ws.send(JSON.stringify([null, null, `realtime:${topic}`, 'broadcast', message]))
+      },
+    })
+  },
   page: async ({ page }, use) => {
+    const open = new Set<WebSocketRoute>()
+    sockets.set(page, open)
+    await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:9\//, (ws) => {
+      open.add(ws)
+      ws.onClose(() => open.delete(ws))
+      ws.onMessage((raw) => {
+        if (typeof raw !== 'string') return
+        const [joinRef, ref, topic] = JSON.parse(raw) as [string | null, string | null, string]
+        if (ref !== null)
+          ws.send(
+            JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'ok', response: {} }]),
+          )
+      })
+    })
     const problems: string[] = []
     // Nothing these pages draw needs the backend; see playwright.config.ts.
     await page.route('http://127.0.0.1:9/**', (route) => {
       problems.push(`request to the database: ${route.request().method()} ${route.request().url()}`)
       return route.abort()
     })
+    // The one read the home page makes, answered. Registered after the rule
+    // above, so it is tried first.
+    await page.route('http://127.0.0.1:9/rest/v1/rpc/poll_count', (route) =>
+      route.fulfill({ json: POLL_COUNT }),
+    )
     // The donate page's count, answered here rather than by Every.org: a
     // test that passes or fails on somebody else's server is not a test.
     await page.route('https://partners.every.org/**', (route) =>

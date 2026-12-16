@@ -1,4 +1,4 @@
-import { test, expect, expectAccessible, setColorScheme } from './fixtures'
+import { test, expect, expectAccessible, setColorScheme, POLL_COUNT } from './fixtures'
 
 /**
  * Every page a reader can reach without signing in, checked for
@@ -95,6 +95,30 @@ test.describe('the home page', () => {
     await expect(page.getByRole('link', { name: /^App code/ })).toHaveCount(0)
     await page.getByRole('link', { name: /^Install app/ }).click()
     await expect(page).toHaveTitle('Install the app')
+  })
+
+  test('says how many polls the app has been used for, and counts on', async ({
+    page,
+    realtime,
+  }) => {
+    let made = POLL_COUNT
+    await page.route('http://127.0.0.1:9/rest/v1/rpc/poll_count', (route) =>
+      route.fulfill({ json: made }),
+    )
+    await page.goto('#/')
+    const line = page.getByText(/^Used for/)
+    await expect(line).toHaveText('Used for 1,234 polls and counting')
+
+    // A poll made elsewhere: the database tells the topic, the page reads again.
+    made += 1
+    realtime.broadcast('poll-count', 'poll_created')
+    await expect(line).toHaveText('Used for 1,235 polls and counting')
+    await expectAccessible(page)
+
+    // The next visit draws the last count seen before its read lands.
+    await page.route('http://127.0.0.1:9/rest/v1/rpc/poll_count', () => {})
+    await page.reload()
+    await expect(line).toHaveText('Used for 1,235 polls and counting')
   })
 
   test('is where the logo goes, and every page leads back to it', async ({ page }) => {

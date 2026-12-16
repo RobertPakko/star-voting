@@ -41,6 +41,7 @@ import { SAMPLE_POLL_ID, SAMPLE_RESULT_ID } from '../lib/samplePoll'
 import { APP_TITLE, usePageTitle } from '../lib/pageTitle'
 import { CODE_URL } from '../lib/sourceCode'
 import { StarLoop } from '../components/StarLoop'
+import { PollCount } from '../components/PollCount'
 import classes from './Home.module.css'
 
 /**
@@ -77,9 +78,7 @@ export function Home() {
 
       <StarLoop />
 
-      <Text ta="center">
-        ChoiceLab is a free app featuring a wide catalog of decision-making tools.
-      </Text>
+      <PollCount />
 
       <SimpleGrid cols={2} spacing="sm" verticalSpacing="sm">
         <Tile to="/intro" icon={PlayCircleIcon} color="violet" title="Watch intro" />
