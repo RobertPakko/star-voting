@@ -60,7 +60,7 @@ export function StarLoop() {
 
   return (
     // Decorative: the page's own words say what it shows.
-    <div ref={box} className={classes.box} aria-hidden>
+    <div ref={box} className={classes.box} data-star-loop aria-hidden>
       <div
         className={classes.stage}
         style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})` }}

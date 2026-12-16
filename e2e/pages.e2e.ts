@@ -183,7 +183,7 @@ test.describe('the home page', () => {
   test('holds its ballot still under reduced motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('#/')
-    const frame = () => page.locator('main [aria-hidden]').first().innerHTML()
+    const frame = () => page.locator('[data-star-loop]').innerHTML()
     const first = await frame()
     await page.waitForTimeout(1000)
     expect(await frame()).toBe(first)
