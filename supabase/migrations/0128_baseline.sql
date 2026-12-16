@@ -905,6 +905,27 @@ COMMENT ON FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballots")
 
 
 
+CREATE OR REPLACE FUNCTION "public"."ballot_weight"("p_poll_id" "uuid") RETURNS TABLE("ballot_id" "uuid", "weight" numeric)
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select b.id,
+         case when o.j ->> 'poll' = p_poll_id::text
+              then (o.j -> 'weight' ->> b.id::text)::numeric
+              else b.weight end
+  from counted_ballots(p_poll_id) b,
+       (select nullif(current_setting('app.voter_weights', true), '')::jsonb as j) o
+  where b.poll_id = p_poll_id
+$$;
+
+
+ALTER FUNCTION "public"."ballot_weight"("p_poll_id" "uuid") OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."ballot_weight"("p_poll_id" "uuid") IS 'The weight each ballot of a question was cast at by its voter''s weight, or the one a weighted count after the fact gave it (app.voter_weights, set by poll_weighted). Null where its voter was given none. Internal.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."begin_account_carry_over"() RETURNS "text"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -1679,6 +1700,29 @@ $$;
 
 
 ALTER FUNCTION "public"."consensus_set_search"("p_voters" integer, "p_second" bigint[], "p_k" integer, "p_budget" bigint) OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."count_poll_created"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  -- An upsert, so a database whose row went missing starts counting again
+  -- rather than updating nothing for ever.
+  insert into poll_stats (polls_created) values (1)
+  on conflict (id) do update set polls_created = poll_stats.polls_created + 1;
+  -- Once per transaction, however many polls it made.
+  perform announce('poll-count', 'poll_created');
+  return null;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."count_poll_created"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."count_poll_created"() IS 'Adds a new poll to poll_stats and tells the poll-count topic. Internal.';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."counted_ballots"("p_poll_id" "uuid") RETURNS SETOF "public"."ballots"
@@ -2681,6 +2725,20 @@ ALTER FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") OWNER TO "p
 
 COMMENT ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") IS 'The voters a question with weighted voters lists, each with its weight, for the poll''s creator only. Empty on any other question.';
 
+
+
+CREATE OR REPLACE FUNCTION "public"."get_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_results_readable(p_poll_id);
+  return poll_weighted(p_poll_id, p_kind, p_weights);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."get_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."guard_anonymous_polls"() RETURNS "trigger"
@@ -5270,6 +5328,20 @@ COMMENT ON FUNCTION "public"."open_poll_watch"("p_poll_id" "uuid", "p_endpoint" 
 
 
 
+CREATE OR REPLACE FUNCTION "public"."open_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+begin
+  perform assert_open_results_readable(p_poll_id);
+  return poll_weighted(p_poll_id, p_kind, p_weights);
+end;
+$$;
+
+
+ALTER FUNCTION "public"."open_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) OWNER TO "postgres";
+
+
 CREATE OR REPLACE FUNCTION "public"."option_cost"("p_kind" "text", "p_cost" "jsonb", "p_name" "text") RETURNS numeric
     LANGUAGE "plpgsql" IMMUTABLE
     SET "search_path" TO 'public'
@@ -5448,7 +5520,7 @@ CREATE OR REPLACE FUNCTION "public"."poll_ballot_weights"("p_poll_id" "uuid") RE
     AS $$
   select g.ballot_id, coalesce(b.weight, 1) * (5 + m.low) / (5 + coalesce(g.given, 0))
   from ballot_given(p_poll_id) g
-  join ballots b on b.id = g.ballot_id,
+  join ballot_weight(p_poll_id) b on b.ballot_id = g.ballot_id,
        (select coalesce(min(given), 0) as low from ballot_given(p_poll_id)) m
 $$;
 
@@ -6025,6 +6097,21 @@ $$;
 ALTER FUNCTION "public"."poll_consensus_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[], "p_winners" integer) OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."poll_count"() RETURNS bigint
+    LANGUAGE "sql" STABLE SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+  select coalesce((select polls_created from poll_stats), 0)
+$$;
+
+
+ALTER FUNCTION "public"."poll_count"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_count"() IS 'How many polls have ever been made, for the home page. Never goes down.';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."poll_editable"("p_poll" "public"."polls") RETURNS boolean
     LANGUAGE "sql" STABLE SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -6374,7 +6461,7 @@ begin
            coalesce(sum(coalesce(bw.weight, 1)) filter (where s.score = 5), 0) as five_stars
     from candidates cand
     left join counted_scores(p_poll_id) s on s.candidate_id = cand.id
-    left join ballots bw on bw.id = s.ballot_id
+    left join ballot_weight(p_poll_id) bw on bw.ballot_id = s.ballot_id
     where cand.poll_id = p_poll_id
       and not (cand.id = any(coalesce(p_excluded, '{}'::uuid[])))
     group by cand.id
@@ -6401,13 +6488,14 @@ begin
     select pattern, sum(weight) as n
     from (
       select bl.id,
-             coalesce(bl.weight, 1) as weight,
+             coalesce(bw.weight, 1) as weight,
              array_agg(coalesce(s.score, 0)::float8 order by o.ord) as pattern
       from counted_ballots(p_poll_id) bl
+      join ballot_weight(p_poll_id) bw on bw.ballot_id = bl.id
       cross join unnest(v_pool) with ordinality o(cid, ord)
       left join scores s on s.ballot_id = bl.id and s.candidate_id = o.cid
       where bl.poll_id = p_poll_id
-      group by bl.id, bl.weight
+      group by bl.id, bw.weight
     ) per_ballot
     where pattern <> array_fill(0::float8, array[v_k])
     group by pattern
@@ -6853,7 +6941,7 @@ CREATE OR REPLACE FUNCTION "public"."poll_is_weighted"("p_poll_id" "uuid") RETUR
     SET "search_path" TO 'public'
     AS $$
   select exists (select 1 from ballot_given(p_poll_id) where given is not null)
-      or exists (select 1 from counted_ballots(p_poll_id) b where b.weight is not null)
+      or exists (select 1 from ballot_weight(p_poll_id) b where b.weight is not null)
 $$;
 
 
@@ -6917,7 +7005,7 @@ begin
          5 + coalesce(min(g.given), 0)
   into v_ballots, v_given, v_shares, v_scale
   from ballot_given(p_poll_id) g(id, given)
-  join ballots b on b.id = g.id;
+  join ballot_weight(p_poll_id) b on b.ballot_id = g.id;
 
   if coalesce(array_length(v_ballots, 1), 0) = 0 then
     raise exception 'No votes were cast in this poll';
@@ -7811,6 +7899,83 @@ ALTER FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") OWNER TO "postg
 
 
 COMMENT ON FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") IS 'Whether this question gives its voters weights: the weighted voters variant. Internal.';
+
+
+
+CREATE OR REPLACE FUNCTION "public"."poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) RETURNS "jsonb"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+declare
+  v_poll polls;
+  v_ballots uuid[];
+  v_map jsonb;
+  v_result jsonb;
+  w numeric;
+begin
+  select * into v_poll from polls where id = p_poll_id;
+
+  -- A weight on one ballot moves the result by that ballot's scores, so
+  -- comparing counts would read a private ballot off them; on a named sheet
+  -- every ballot is in plain view already.
+  if not (v_poll.show_voters and v_poll.show_ballots) then
+    raise exception 'Only a poll that publishes its ballots with names on them can be counted as a weighted poll';
+  end if;
+
+  if v_poll.schedule is not null then
+    raise exception 'A time poll cannot be counted as a weighted poll';
+  end if;
+
+  -- One variant per question: a sequence's or the creator's weights are
+  -- already on its ballots.
+  if poll_is_weighted(p_poll_id) then
+    raise exception 'A poll whose ballots already carry weights cannot be counted as a weighted poll';
+  end if;
+
+  if p_kind is null or p_kind not in ('option', 'ranking', 'multiple', 'fractional') then
+    raise exception 'Only the best option, multiple winners, proportional winners or fractional winners can be counted as a weighted poll';
+  end if;
+
+  -- The sheet's order, which is how the reader gave the weights.
+  select coalesce(array_agg(b.id order by lower(ballot_voter_label(b)), b.id), '{}'::uuid[])
+  into v_ballots
+  from ballots b
+  where b.poll_id = p_poll_id;
+
+  if cardinality(v_ballots) = 0 then
+    raise exception 'No votes were cast in this poll';
+  end if;
+
+  if coalesce(cardinality(p_weights), 0) <> cardinality(v_ballots) then
+    raise exception 'Give every ballot a weight';
+  end if;
+
+  foreach w in array p_weights loop
+    perform validate_voter_weight(w, 'A weight');
+  end loop;
+
+  select jsonb_object_agg(u.b::text, u.w) into v_map
+  from unnest(v_ballots, p_weights) u(b, w);
+
+  perform set_config('app.voter_weights',
+                     jsonb_build_object('poll', p_poll_id, 'weight', v_map)::text, true);
+
+  v_result := case p_kind
+                when 'multiple' then poll_multiple_winners(p_poll_id, '{}')
+                when 'fractional' then poll_fractional_winners(p_poll_id, '{}')
+                else poll_ranking(p_poll_id) end;
+
+  perform set_config('app.voter_weights', '', true);
+
+  return v_result;
+end;
+$$;
+
+
+ALTER FUNCTION "public"."poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) IS 'A finished question counted as a weighted poll, every ballot at the weight given for it in the sheet''s order: the best option or multiple winners (the ranking), proportional winners, or fractional winners. Only on a question publishing its ballots with names on them. Nothing is stored. Internal.';
 
 
 
@@ -10636,6 +10801,20 @@ COMMENT ON TABLE "public"."poll_push_watches" IS 'A browser asking, through an o
 
 
 
+CREATE TABLE IF NOT EXISTS "public"."poll_stats" (
+    "id" boolean DEFAULT true NOT NULL,
+    "polls_created" bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT "poll_stats_id_check" CHECK ("id")
+);
+
+
+ALTER TABLE "public"."poll_stats" OWNER TO "postgres";
+
+
+COMMENT ON TABLE "public"."poll_stats" IS 'One row: how many polls have ever been made (a group counting once), for the home page. Raised by count_poll_created, never lowered: deleting or purging a poll leaves it alone. RLS on, no policies, no grants; read through poll_count.';
+
+
+
 CREATE TABLE IF NOT EXISTS "public"."push_subscriptions" (
     "endpoint" "text" NOT NULL,
     "user_id" "uuid" NOT NULL,
@@ -10745,6 +10924,11 @@ ALTER TABLE ONLY "public"."option_confirmations"
 
 ALTER TABLE ONLY "public"."poll_push_watches"
     ADD CONSTRAINT "poll_push_watches_pkey" PRIMARY KEY ("poll_id", "endpoint");
+
+
+
+ALTER TABLE ONLY "public"."poll_stats"
+    ADD CONSTRAINT "poll_stats_pkey" PRIMARY KEY ("id");
 
 
 
@@ -10950,6 +11134,10 @@ CREATE OR REPLACE TRIGGER "polls_broadcast_update" AFTER UPDATE ON "public"."pol
 
 
 
+CREATE OR REPLACE TRIGGER "polls_count_created" AFTER INSERT ON "public"."polls" FOR EACH ROW WHEN ((("new"."question_position" IS NULL) OR ("new"."question_position" = 1))) EXECUTE FUNCTION "public"."count_poll_created"();
+
+
+
 CREATE OR REPLACE TRIGGER "polls_notify_results_closed" AFTER UPDATE OF "closed_at" ON "public"."polls" FOR EACH ROW WHEN (("new"."closed_at" IS DISTINCT FROM "old"."closed_at")) EXECUTE FUNCTION "public"."notify_results_for_poll"();
 
 
@@ -11124,6 +11312,9 @@ ALTER TABLE "public"."option_confirmations" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."poll_push_watches" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."poll_stats" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."polls" ENABLE ROW LEVEL SECURITY;
@@ -11397,6 +11588,10 @@ REVOKE ALL ON FUNCTION "public"."ballot_voter_label"("p_ballot" "public"."ballot
 
 
 
+REVOKE ALL ON FUNCTION "public"."ballot_weight"("p_poll_id" "uuid") FROM PUBLIC;
+
+
+
 REVOKE ALL ON FUNCTION "public"."begin_account_carry_over"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."begin_account_carry_over"() TO "authenticated";
 
@@ -11450,6 +11645,10 @@ REVOKE ALL ON FUNCTION "public"."confirming_invitee"("p_poll_id" "uuid") FROM PU
 
 
 REVOKE ALL ON FUNCTION "public"."consensus_set_search"("p_voters" integer, "p_second" bigint[], "p_k" integer, "p_budget" bigint) FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."count_poll_created"() FROM PUBLIC;
 
 
 
@@ -11587,6 +11786,11 @@ GRANT ALL ON FUNCTION "public"."get_poll_sequential"("p_poll_id" "uuid", "p_kind
 
 REVOKE ALL ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."get_poll_voter_weights"("p_poll_id" "uuid") TO "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION "public"."get_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."get_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) TO "authenticated";
 
 
 
@@ -11837,6 +12041,12 @@ GRANT ALL ON FUNCTION "public"."open_poll_watch"("p_poll_id" "uuid", "p_endpoint
 
 
 
+REVOKE ALL ON FUNCTION "public"."open_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."open_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) TO "anon";
+GRANT ALL ON FUNCTION "public"."open_poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) TO "authenticated";
+
+
+
 REVOKE ALL ON FUNCTION "public"."option_cost"("p_kind" "text", "p_cost" "jsonb", "p_name" "text") FROM PUBLIC;
 
 
@@ -11888,6 +12098,13 @@ REVOKE ALL ON FUNCTION "public"."poll_consensus"("p_poll_id" "uuid", "p_excluded
 
 
 REVOKE ALL ON FUNCTION "public"."poll_consensus_winners"("p_poll_id" "uuid", "p_excluded" "uuid"[], "p_winners" integer) FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."poll_count"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."poll_count"() TO "anon";
+GRANT ALL ON FUNCTION "public"."poll_count"() TO "authenticated";
+GRANT ALL ON FUNCTION "public"."poll_count"() TO "service_role";
 
 
 
@@ -12042,6 +12259,10 @@ REVOKE ALL ON FUNCTION "public"."poll_tally"("p_poll_id" "uuid") FROM PUBLIC;
 
 
 REVOKE ALL ON FUNCTION "public"."poll_weighs_voters"("p_poll_id" "uuid") FROM PUBLIC;
+
+
+
+REVOKE ALL ON FUNCTION "public"."poll_weighted"("p_poll_id" "uuid", "p_kind" "text", "p_weights" numeric[]) FROM PUBLIC;
 
 
 
@@ -12343,6 +12564,10 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."option_confirmatio
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."poll_push_watches" TO "anon";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."poll_push_watches" TO "authenticated";
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."poll_push_watches" TO "service_role";
+
+
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE "public"."poll_stats" TO "service_role";
 
 
 
