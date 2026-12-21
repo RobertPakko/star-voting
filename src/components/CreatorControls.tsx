@@ -407,7 +407,7 @@ export function CreatorControls({
                 onClick={choiceModal.open}
                 leftSection={<PencilSimpleIcon size={16} aria-hidden />}
               >
-                Edit choice type
+                Edit choice
               </Button>
             )}
             {/* Opens the create form prefilled from this poll, so the copy can

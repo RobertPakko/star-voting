@@ -121,7 +121,7 @@ export function ChangeChoice({
       setError(rpcError.message)
       return
     }
-    notifications.show({ message: 'Choice type changed', color: 'green' })
+    notifications.show({ message: 'Choice changed', color: 'green' })
     onClose()
     onChanged()
   }
@@ -130,11 +130,7 @@ export function ChangeChoice({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={
-        <Text fw={600}>
-          {inGroup ? 'Change this question’s choice type' : 'Change the choice type'}
-        </Text>
-      }
+      title={<Text fw={600}>{inGroup ? 'Edit this question’s choice' : 'Edit choice'}</Text>}
       centered
     >
       <Stack gap="md">

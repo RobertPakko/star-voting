@@ -3238,7 +3238,7 @@ The creator's **Manage poll** block holds everything done to the *poll*:
 - **Edit poll** — the whole poll, in the create form, until anybody
   answers; see [A poll is frozen once anybody
   answers](#a-poll-is-frozen-once-anybody-answers).
-- **Edit choice type** — from the first answer until the results are out,
+- **Edit choice** — from the first answer until the results are out,
   in place of Edit poll; see [Changing the choice after the first
   answer](#changing-the-choice-after-the-first-answer).
 - **Duplicate** — once anybody has answered; opens the create form
@@ -4249,7 +4249,7 @@ result is the modal's.
 #### Changing the choice after the first answer
 
 **The choice and its number can change until the results are out**, on the
-question on screen (`change_poll_choice`, from **Edit choice type** in
+question on screen (`change_poll_choice`, from **Edit choice** in
 `CreatorControls`), live polls included. The ballot never shows the kind, so
 nobody voted under it; a change only moves which result the page opens on,
 and on a live poll which result is drawn under the question. The results
