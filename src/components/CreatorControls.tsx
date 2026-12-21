@@ -15,6 +15,7 @@ import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { supabase } from '../lib/supabase'
 import { ShareLink } from './ShareLink'
+import { ChangeChoice } from './ChangeChoice'
 import type { GroupQuestion, Poll, PollStatus } from '../lib/types'
 import { shortPollId } from '../lib/pollId'
 import { expiresSoon } from '../lib/retention'
@@ -79,7 +80,16 @@ export function CreatorControls({
 }: {
   poll: Pick<
     Poll,
-    'id' | 'title' | 'mode' | 'closed_at' | 'group_id' | 'show_voters' | 'show_ballots'
+    | 'id'
+    | 'title'
+    | 'mode'
+    | 'closed_at'
+    | 'group_id'
+    | 'show_voters'
+    | 'show_ballots'
+    | 'kind'
+    | 'kind_value'
+    | 'schedule'
   >
   status: PollStatus
   /**
@@ -115,6 +125,7 @@ export function CreatorControls({
   const [openOpened, openModal] = useDisclosure(false)
   const [lateEditOpened, lateEditModal] = useDisclosure(false)
   const [remindOpened, remindModal] = useDisclosure(false)
+  const [choiceOpened, choiceModal] = useDisclosure(false)
   // Set on a sent reminder so the button says so at once, rather than after
   // the re-read that `onChange` starts has landed.
   const [remindedHere, setRemindedHere] = useState(false)
@@ -280,6 +291,10 @@ export function CreatorControls({
     status.confirmed_count > 0 ||
     questions.some((question) => (question.voted_count ?? 0) > 0)
   const configurable = pollEditable && !answered
+  // What the question asks for is not on the ballot, so it can change after
+  // the first answer, until the results are out (`change_poll_choice`).
+  // Before the first answer it is part of Edit poll.
+  const canChangeChoice = !configurable && !status.is_closed && !status.results_available
   // In its last month the retention note tells the creator to duplicate the
   // poll, so the button is there to press whatever else is.
   const showDuplicate = !configurable || expiresSoon(status.expires_at)
@@ -386,6 +401,15 @@ export function CreatorControls({
                 Edit poll
               </Button>
             )}
+            {canChangeChoice && (
+              <Button
+                variant="light"
+                onClick={choiceModal.open}
+                leftSection={<PencilSimpleIcon size={16} aria-hidden />}
+              >
+                Edit choice type
+              </Button>
+            )}
             {/* Opens the create form prefilled from this poll, so the copy can
                 be edited before it exists. */}
             {showDuplicate && (
@@ -420,6 +444,17 @@ export function CreatorControls({
             </Button>
           </Group>
         </Stack>
+
+        <ChangeChoice
+          opened={choiceOpened}
+          onClose={choiceModal.close}
+          pollId={pollId}
+          kind={poll.kind}
+          kindValue={poll.kind_value}
+          calendar={poll.schedule !== null}
+          inGroup={poll.group_id !== null}
+          onChanged={onChange}
+        />
 
         <Modal
           opened={lateEditOpened}

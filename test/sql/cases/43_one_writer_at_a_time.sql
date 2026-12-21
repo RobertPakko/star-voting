@@ -29,7 +29,7 @@ begin
     'open_poll_watch',
     -- the creator's
     'creator_add_option', 'creator_add_options', 'creator_edit_options',
-    'finalize_options', 'close_poll', 'reopen_poll', 'send_poll_reminder',
+    'finalize_options', 'close_poll', 'reopen_poll', 'send_poll_reminder', 'change_poll_choice',
     'invite_voter', 'uninvite_voter',
     -- the reconcilers
     'settle_winner', 'notify_results_ready', 'open_options_when_all_confirmed',

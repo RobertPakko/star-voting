@@ -370,6 +370,10 @@ export type Database = {
       }
       broadcast_poll_change: { Args: { p_poll_id: string }; Returns: undefined }
       begin_account_carry_over: { Args: never; Returns: string }
+      change_poll_choice: {
+        Args: { p_kind: string; p_kind_value?: number | null; p_poll_id: string }
+        Returns: undefined
+      }
       check_scores: {
         Args: { p_poll_id: string; p_scores: Json }
         Returns: undefined
@@ -724,6 +728,7 @@ export type Database = {
       }
       poll_ballot_scores: { Args: { p_poll_id: string }; Returns: Json }
       poll_ballots: { Args: { p_poll_id: string }; Returns: Json }
+      poll_choice_kinds: { Args: { p_poll_id: string }; Returns: string[] }
       poll_confirmed_count: { Args: { p_poll_id: string }; Returns: number }
       poll_count: { Args: never; Returns: number }
       poll_email_audience: {

@@ -2335,7 +2335,9 @@ and questions. All of it is a promise to the people answering, so **it can
 change until the first ballot or confirmation, in any question of the poll,
 and is frozen from then on**. A closed poll is frozen too. After that only the
 option list moves (see [The creator can correct the options until the poll
-closes](#the-creator-can-correct-the-options-until-the-poll-closes)).
+closes](#the-creator-can-correct-the-options-until-the-poll-closes)), and
+what a question asks for (see [Changing the choice after the first
+answer](#changing-the-choice-after-the-first-answer)).
 `authenticated` has no `UPDATE` grant on `polls`; everything that moves moves
 through a `SECURITY DEFINER` function with its own rules (`update_poll`,
 `close_poll`, `reopen_poll`, `finalize_options`, `creator_edit_options`, …).
@@ -3236,6 +3238,9 @@ The creator's **Manage poll** block holds everything done to the *poll*:
 - **Edit poll** — the whole poll, in the create form, until anybody
   answers; see [A poll is frozen once anybody
   answers](#a-poll-is-frozen-once-anybody-answers).
+- **Edit choice type** — from the first answer until the results are out,
+  in place of Edit poll; see [Changing the choice after the first
+  answer](#changing-the-choice-after-the-first-answer).
 - **Duplicate** — once anybody has answered; opens the create form
   prefilled (options, invitees, settings). Nothing is created until submit.
 - **Delete poll** — removes the poll and every vote, permanently.
@@ -3994,7 +3999,8 @@ counts the same example, and a second worked by hand over two rounds.
   capacities or cap given); everything else it refuses. `offers` leaves the
   assignment off another kind's menu there, and `OptionAssignmentBody` draws
   no *Edit capacity* or removal (`canRecount`). The one count a private poll
-  does show is the one its voters were told about before they voted.
+  does show is the one its creator asked for when making it; a private poll
+  cannot become an assignment later (`change_poll_choice`).
 - **Capacities and the cap can be given after the fact**, like costs: an
   assignment question stores its capacities in `candidates.kind_value`
   (optional, none meaning one) and its cap in `polls.kind_value`; on any
@@ -4173,7 +4179,8 @@ The modal states two consequences:
 #### A question asks for the result it opens on
 
 A question's `kind` is what it asks for, picked on the create form as
-*Choice* and frozen from the first answer: `option` (*Best option*, the default),
+*Choice*, and changeable until the results are out (see [Changing the
+choice after the first answer](#changing-the-choice-after-the-first-answer)): `option` (*Best option*, the default),
 `consensus` (*Consensus option*), `consensus_winners` (*Consensus
 winners*), `ranking` (*Multiple winners*), `multiple` (*Proportional winners*),
 `fractional` (*Fractional winners*), `budget`, `ranking_budget` and
@@ -4238,6 +4245,32 @@ explanation on the form itself.
 
 `50_a_question_asks_for_its_result` covers the rules and that the carried
 result is the modal's.
+
+#### Changing the choice after the first answer
+
+**The choice and its number can change until the results are out**, on the
+question on screen (`change_poll_choice`, from **Edit choice type** in
+`CreatorControls`), live polls included. The ballot never shows the kind, so
+nobody voted under it; a change only moves which result the page opens on,
+and on a live poll which result is drawn under the question. The results
+carry no note of it, unlike a late option edit: no vote was cast against a
+choice a voter could see.
+
+- **The variant stays.** A calendar is the ballot; a sequence's and a
+  weighted poll's weights were claimed by each ballot as it was cast, so
+  those keep to the choices they take; a budget poll keeps to the budgeted
+  choices and its costs and budget.
+- **A poll with private ballots cannot become an option assignment**: with
+  room for everyone and one option each, it names every voter's favourite,
+  which is why *More results* offers an assignment only where ballots are
+  published. One asked for at creation stands.
+- **What it may become is the database's answer** (`poll_choice_kinds`),
+  asked when the modal opens, so the modal offers only what would be
+  accepted. The kinds that name voters still need a poll showing them.
+- **An assignment's places go** when it stops being one; a budget's costs
+  stay.
+
+`74_change_the_choice` covers the rules.
 
 #### The results stop at ten, and every score is a button away
 
