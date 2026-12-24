@@ -56,6 +56,9 @@ import type { DailyWindow, PollSchedule } from '../lib/types'
  * See "The ballot" in AGENTS.md for the reasoning behind each gesture.
  */
 
+/** A phone, near enough: where the week drops its minimum column widths. */
+const NARROW = '(max-width: 560px)'
+
 /** No year view. A daily poll gets the month alone. */
 const VIEWS: readonly ScheduleViewLevel[] = ['day', 'week', 'month']
 
@@ -65,6 +68,52 @@ const VIEWS: readonly ScheduleViewLevel[] = ['day', 'week', 'month']
  * the name, since a control's name must contain what it shows.
  */
 const FILL_DAY_HINT = 'Fills the whole day'
+
+/**
+ * The popover beside a block. A phone rarely has room for it on either side
+ * of a column, so it is let slide sideways over the calendar (`crossAxis`;
+ * Mantine only slides it up and down) from whichever side fits it best, and
+ * is narrower so that it covers less. Having slid, an arrow would point at
+ * the wrong column, so there it has none: the ring says which block is open.
+ */
+function BlockPopover({
+  opened,
+  chip,
+  label,
+  details,
+  onDismiss,
+  children,
+}: {
+  opened: boolean
+  chip: boolean
+  label?: string
+  details: ReactNode
+  onDismiss?: () => void
+  children: ReactNode
+}) {
+  const narrow = useMediaQuery(NARROW, false, { getInitialValueInEffect: false })
+  return (
+    <Popover
+      opened={opened}
+      // A chip's `aria-expanded` would land on a span with no role.
+      withRoles={!chip}
+      onDismiss={onDismiss}
+      position="right"
+      middlewares={{ flip: { fallbackStrategy: 'bestFit' }, shift: { crossAxis: true } }}
+      withArrow={!narrow}
+      shadow="md"
+      width={narrow ? 220 : 260}
+      trapFocus
+      returnFocus
+      withinPortal
+    >
+      <Popover.Target>{children}</Popover.Target>
+      <Popover.Dropdown role="dialog" aria-label={label}>
+        {details}
+      </Popover.Dropdown>
+    </Popover>
+  )
+}
 
 /**
  * What is drawn inside an event. `ink` overrides the chip text colour, which
@@ -123,24 +172,15 @@ function eventBody(event: ScheduleEventData) {
   return (
     <>
       {select ? (
-        <Popover
+        <BlockPopover
           opened={selected}
-          // A chip's `aria-expanded` would land on a span with no role.
-          withRoles={!chip}
+          chip={chip}
+          label={label}
+          details={details}
           onDismiss={dismiss}
-          position="right"
-          withArrow
-          shadow="md"
-          width={260}
-          trapFocus
-          returnFocus
-          withinPortal
         >
-          <Popover.Target>{block}</Popover.Target>
-          <Popover.Dropdown role="dialog" aria-label={label}>
-            {details}
-          </Popover.Dropdown>
-        </Popover>
+          {block}
+        </BlockPopover>
       ) : (
         block
       )}
@@ -468,7 +508,7 @@ export function PaintCalendar({
   // hour labels, the weekday over the date, and no floor on a column's width.
   // Nothing then scrolls sideways, which leaves a sideways swipe free to
   // change the range.
-  const narrow = useMediaQuery('(max-width: 560px)', false, {
+  const narrow = useMediaQuery(NARROW, false, {
     getInitialValueInEffect: false,
   })
   const timeLabelWidth = narrow ? (h24 ? '1.75rem' : '2.5rem') : '5rem'

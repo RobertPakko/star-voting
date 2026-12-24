@@ -305,6 +305,17 @@ for (const scheme of ['light', 'dark'] as const) {
     await page.keyboard.press('Escape')
     await expect(breakdown).toHaveCount(0)
 
+    // It stays whole where neither side of the block has room for it, as on a
+    // phone's day view, whose one column is the width of the screen.
+    await page.getByRole('tab', { name: 'Switch to day view' }).click()
+    await page
+      .getByRole('button', { name: /average [\d.]+ of 5$/ })
+      .first()
+      .click()
+    await expect(page.getByRole('dialog')).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+
     // Taking everybody out leaves nothing to average, and Everyone puts them back.
     await page.getByRole('button', { name: 'Clear', exact: true }).click()
     await expect(page.getByText('Nobody picked.', { exact: true })).toBeVisible()

@@ -1007,7 +1007,8 @@ list:
 - **A block of the average opens a popover**: each chosen voter's rating of
   it, best first, for finding the next best time when the winner falls
   through. Beside the block rather than under the calendar, which is taller
-  than a screen. A read-only calendar takes no clicks (`mode="static"`), so the
+  than a screen; on a phone, where neither side has room, it slides over the
+  calendar to stay on screen (`BlockPopover`). A read-only calendar takes no clicks (`mode="static"`), so the
   block is the button (`select` in `eventBody`). A block is a stretch the
   *average* holds level, so a voter who rated parts of it differently is
   given as a range.
