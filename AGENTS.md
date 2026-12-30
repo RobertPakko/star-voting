@@ -1922,8 +1922,15 @@ that borrows this Supabase project instead of having its own. Nothing here
 reads them and they reference no poll table, so they can be ignored when
 working on polls — and must not be dropped by a cleanup that finds them
 unused. The table has RLS on, no policies and no grants; `anon` calls both
-functions. `69_triptych_scores` covers them, and the migration that adds them
-explains the shape.
+functions. `69_triptych_scores` covers them.
+
+**A game is recorded two ways.** `score` counts exactly right answers (0 to
+10), and `close` flags the rounds whose movement guess was a near miss, worth
+half a point each. The summary carries both: `scores` by whole answers and
+`half_points` by total half points (0 to 20). Cached copies of an older
+Triptych client read only `scores` and submit without `p_close`, so keep the
+one, and the other's default. Triptych deploys on its own, so a change its
+client needs must be live here first.
 
 ## Link previews
 
